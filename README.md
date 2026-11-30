@@ -11,6 +11,12 @@ The completed SOBRAC implementation and reports are preserved on the
 `legacy-sobrac` branch. Active JAES decisions and the minimum experimental scope
 are maintained in [`docs/jaes/RESEARCH_PLAN.md`](docs/jaes/RESEARCH_PLAN.md).
 
+The shared separator implementations and their upstream development history
+are included as the Git submodule
+[`external/jaes-special-issue-nov26`](external/jaes-special-issue-nov26). The
+superproject records an exact upstream commit so that benchmark results remain
+reproducible.
+
 Firmware, IMU and BLE characterization are not part of the new primary
 experiment. The corresponding modules remain temporarily available while the
 JAES pipeline is separated from reusable SOBRAC code.
@@ -18,11 +24,18 @@ JAES pipeline is separated from reusable SOBRAC code.
 ## Quick Start
 
 ```bash
+git submodule update --init --recursive
 python3 -m venv .venv
 source .venv/bin/activate
 python -m pip install -e ".[ble,metrics]"
 python -m unittest discover -s tests
 ```
+
+For a new checkout, `git clone --recurse-submodules <repository-url>` performs
+the first step automatically. Upstream separator changes are incorporated
+deliberately: update the submodule, review the new commit and then commit the
+changed submodule pointer in this repository. A normal `git pull` does not
+silently replace the pinned separator revision.
 
 BLE is optional. All experiment commands accept replay or offline data.
 
@@ -48,6 +61,8 @@ src/tiresias_benchmark/
   separation/    Leakage and source-estimate delay emulation
   metrics/       Orientation, telemetry, audio and transition metrics
   experiments/   Reproducible experiment entry points
+external/
+  jaes-special-issue-nov26/  Shared separator implementations and evidence
 ```
 
 Historical experiment documentation remains available on `legacy-sobrac`.

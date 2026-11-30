@@ -174,6 +174,28 @@ candidate conditions, not yet frozen.
 - New Markdown files require a distinct long-lived purpose; short-lived notes
   belong in issues, commit messages or the manuscript draft.
 
+### Separator Submodule
+
+The repository
+[`BrianLahr/jaes-special-issue-nov26`](https://github.com/BrianLahr/jaes-special-issue-nov26)
+is mounted at `external/jaes-special-issue-nov26` as a Git submodule. It owns
+the separator implementations, model-specific diagnostics, training records
+and their upstream development history. This benchmark repository owns the
+common spatial scenes, controlled oracle conditions, attention policy,
+end-to-end metrics and cross-separator comparisons.
+
+The superproject pins an exact submodule commit. Updating the separator code is
+therefore an explicit experimental change: the new upstream commit must be
+reviewed, the submodule pointer committed and the affected benchmark results
+regenerated. Files from the submodule are not copied into this repository.
+
+The two repositories currently contain overlapping planning material. For the
+joint experiment, this document defines the system-level questions and common
+evaluation contract. The submodule documentation remains authoritative for
+separator-specific implementation and evidence. Contradictory methodological
+choices must be resolved before either document is used to generate final
+results.
+
 ## Immediate Gate
 
 Before full experiments, every real separator must provide:
