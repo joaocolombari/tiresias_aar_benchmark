@@ -1,20 +1,19 @@
 # Tiresias AAR Benchmark
 
-Minimal research repository for characterizing the Tiresias head-orientation-driven
-monophonic attention model.
+Research repository for evaluating head-orientation-driven reinforcement of
+separated acoustic sources. The current JAES work focuses on two questions:
 
-This repository is intentionally separate from the firmware and desktop demo
-applications. It keeps only the research path needed for:
+- how source geometry should determine the Gaussian attention width;
+- how delay, leakage and errors from real source separators affect the complete
+  auditory-augmentation output.
 
-- BLE telemetry recording and CSV replay;
-- scalar monophonic Gaussian attention gains;
-- measured two-channel room transfer responses from the rotating rig;
-- orientation delay and source-leakage emulation;
-- objective metrics for orientation, telemetry, and audio experiments.
+The completed SOBRAC implementation and reports are preserved on the
+`legacy-sobrac` branch. Active JAES decisions and the minimum experimental scope
+are maintained in [`docs/jaes/RESEARCH_PLAN.md`](docs/jaes/RESEARCH_PLAN.md).
 
-The measured binaural responses are used only in the offline benchmark renderer.
-They replace the analytical ITD/ILD renderer in those experiments and are not
-described as standardized HRTFs.
+Firmware, IMU and BLE characterization are not part of the new primary
+experiment. The corresponding modules remain temporarily available while the
+JAES pipeline is separated from reusable SOBRAC code.
 
 ## Quick Start
 
@@ -27,7 +26,7 @@ python -m unittest discover -s tests
 
 BLE is optional. All experiment commands accept replay or offline data.
 
-## CLI Examples
+## Legacy CLI Examples
 
 ```bash
 python -m tiresias_benchmark telemetry-record --output experiments/exp01_orientation_characterization/raw/session.csv
@@ -51,4 +50,4 @@ src/tiresias_benchmark/
   experiments/   Reproducible experiment entry points
 ```
 
-See `docs/` for provenance, data schemas, protocol, limitations and migration notes.
+Historical experiment documentation remains available on `legacy-sobrac`.
