@@ -1,68 +1,69 @@
 # Tiresias AAR Benchmark
 
-Research repository for evaluating head-orientation-driven reinforcement of
-separated acoustic sources. The current JAES work focuses on two questions:
+Integration repository for the JAES study of source separation inside a
+head-orientation-driven Augmented Auditory Reality system.
 
-- how source geometry should determine the Gaussian attention width;
-- how delay, leakage and errors from real source separators affect the complete
-  auditory-augmentation output.
+The active study focuses on two contributions:
 
-The completed SOBRAC implementation and reports are preserved on the
-`legacy-sobrac` branch. Active JAES decisions and the minimum experimental scope
-are maintained in [`docs/jaes/RESEARCH_PLAN.md`](docs/jaes/RESEARCH_PLAN.md).
+1. spatial characterization of the attention width across source geometries
+   and measured HATS responses;
+2. end-to-end evaluation of real source separators and controlled oracle
+   impairments inside the source-reinforcement pipeline.
 
-The shared separator implementations and their upstream development history
-are included as the Git submodule
-[`external/jaes-special-issue-nov26`](external/jaes-special-issue-nov26). The
-superproject records an exact upstream commit so that benchmark results remain
-reproducible.
+The complete scientific scope, conditions and open decisions are maintained in
+[`docs/jaes/RESEARCH_PLAN.md`](docs/jaes/RESEARCH_PLAN.md). Methodological notes
+should be consolidated there until the manuscript is created.
 
-Firmware, IMU and BLE characterization are not part of the new primary
-experiment. The corresponding modules remain temporarily available while the
-JAES pipeline is separated from reusable SOBRAC code.
+## Repository State
 
-## Quick Start
+The completed SOBRAC implementation, measurements and reports are preserved on
+the `legacy-sobrac` branch. They are deliberately absent from the active JAES
+branch, including the former IMU/BLE experiments, measured room-response
+campaign, LibriSpeech subset, scripts, Python package and tests.
+
+The JAES integration pipeline has not yet been implemented in this repository.
+Its planned stages are:
+
+```text
+EARS speech manifest
+  -> MMHR-HRIR scene synthesis
+  -> common separator input
+  -> oracle or real separator output
+  -> monophonic AAR gain per source
+  -> direct-scene-plus-reinforcement output
+  -> common metrics and statistical analysis
+```
+
+## Separator Repository
+
+Separator implementations and their upstream development history are included
+as a Git submodule at
+[`external/jaes-special-issue-nov26`](external/jaes-special-issue-nov26).
+The superproject records an exact upstream commit so every benchmark run can be
+associated with a fixed separator revision.
+
+Clone both repositories with:
+
+```bash
+git clone --recurse-submodules <repository-url>
+```
+
+For an existing checkout:
 
 ```bash
 git submodule update --init --recursive
-python3 -m venv .venv
-source .venv/bin/activate
-python -m pip install -e ".[ble,metrics]"
-python -m unittest discover -s tests
 ```
 
-For a new checkout, `git clone --recurse-submodules <repository-url>` performs
-the first step automatically. Upstream separator changes are incorporated
-deliberately: update the submodule, review the new commit and then commit the
-changed submodule pointer in this repository. A normal `git pull` does not
-silently replace the pinned separator revision.
+Upstream separator changes must be reviewed before updating and committing the
+submodule pointer. A normal pull of this repository does not silently select a
+new separator revision.
 
-BLE is optional. All experiment commands accept replay or offline data.
+## Branches
 
-## Legacy CLI Examples
+- `legacy-sobrac`: immutable snapshot of the completed SOBRAC benchmark;
+- `main`: stable shared integration branch;
+- `codex/jaes-work`: active JAES restructuring and implementation branch.
 
-```bash
-python -m tiresias_benchmark telemetry-record --output experiments/exp01_orientation_characterization/raw/session.csv
-python -m tiresias_benchmark exp01-guided-acquire --config experiments/exp01_orientation_characterization/config.yaml --run all
-python -m tiresias_benchmark telemetry-replay --input experiments/exp01_orientation_characterization/raw/session.csv --delay-ms 80
-python -m tiresias_benchmark sweep-generate --config configs/acquisition.yaml --output experiments/exp02_brir_measurement/raw/sweep.wav
-python -m tiresias_benchmark experiment-run --experiment 1 --config experiments/exp01_orientation_characterization/config.yaml
-python -m tiresias_benchmark experiment-run --experiment 4 --config experiments/exp04_latency_sensitivity/config.yaml
-```
-
-## Repository Layout
-
-```text
-src/tiresias_benchmark/
-  telemetry/     BLE packet decoding, logging and replay
-  orientation/   Quaternion convention, yaw extraction and tare calibration
-  attention/     Monophonic Gaussian attention and simple baselines
-  acoustics/     Sweeps, deconvolution, BRIR loading and rendering
-  separation/    Leakage and source-estimate delay emulation
-  metrics/       Orientation, telemetry, audio and transition metrics
-  experiments/   Reproducible experiment entry points
-external/
-  jaes-special-issue-nov26/  Shared separator implementations and evidence
-```
-
-Historical experiment documentation remains available on `legacy-sobrac`.
+Generated datasets, audio, model weights and full experimental outputs remain
+outside version control. Small manifests, configurations, tests and aggregate
+results may be committed when the new pipeline is implemented.
