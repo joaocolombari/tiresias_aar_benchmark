@@ -115,9 +115,60 @@ results.
 
 ## Geometry And Sigma
 
-The design must vary both angular separation and absolute source position so
-that lateral position is not confounded with separation. The exact grid remains
-to be frozen after confirming computational cost and separator assumptions.
+The design varies both angular separation and absolute source position relative
+to the head, so that lateral position is not confounded with separation.
+Writing the pair as `midpoint +/- separation/2` is only a coordinate change:
+the head heading and SOFA source directions must be transformed together.
+Testing sources symmetric around the head's frontal axis alone does *not*
+establish robustness at other absolute positions. Test the horizontal plane
+first and describe the sampled domain; a finite HATS grid cannot support a
+claim about every possible distance, elevation or unseen orientation.
+
+The first geometry audit enumerates horizontal source pairs that really exist
+in the selected SOFA at the chosen radius, and varies both midpoint and
+separation. It includes (a) a fixed yaw relative to the head, which reveals
+absolute-position effects, and (b) yaw offsets from target A, which reveal
+alignment effects. The candidate grid in `scripts/jaes_geometry_audit.py` is
+provisional: its inventory records unavailable pairs, and it computes only
+analytic scalar gains and the corresponding ORACLE0 change in TIR. It does
+not calculate intelligibility or model physical head rotation.
+
+### Hypotheses and decisive checks
+
+1. For a specified distribution of scenes and yaw errors, a geometry-dependent
+   sigma policy improves a predeclared end-to-end outcome over the fixed
+   30-degree baseline on held-out speakers and positions. Selecting the best
+   member of a grid is not itself evidence of a stable optimum; report its
+   uncertainty and whether it transfers to another HATS/separator.
+2. Narrower sigma need not always improve the declared end-to-end outcome
+   under yaw errors, motion, or imperfect separation. The ORACLE0 TIR at
+   *exact* target alignment is monotone as sigma decreases, so a finite
+   optimum cannot be claimed from that static condition alone.
+3. At a specified effective control delay, motion may reduce performance;
+   measure loss versus yaw velocity and acceleration separately, and define a
+   tolerable loss before reporting any maximum admissible speed. Controller
+   delay and separator/audio delay are distinct quantities.
+4. The Gaussian assigns more gain to an individually better-aligned source;
+   this is an algebraic property. Increased intelligibility of the selected
+   target is a separate empirical hypothesis: the interferer may also receive
+   gain, and intelligibility is not determined by target gain alone.
+
+Use the same speech excerpts and levels for paired geometry/sigma comparisons.
+Choose sigma and any allowed performance-loss threshold on validation data;
+do not retune them on the final test set. Aggregate uncertainty by independent
+speaker pairs and HATS/scenes rather than treating thousands of sigma/yaw rows
+from one pair as independent subjects. State presentation level and clipping
+policy for intelligibility metrics.
+
+For a controlled yaw-latency experiment, label separately (i) a fixed acoustic
+scene with delayed *gain control* and (ii) a physically rotating head with
+head-relative HRIRs updated in time. The one-scene pilot implements neither
+motion condition: it uses fixed HRIRs and one constant yaw. The sampled HRIR
+angles, angular interpolation and its artifacts must be specified before the
+second condition can support a head-motion claim.
+
+The exact full grid remains to be fixed after inspecting SOFA coverage,
+computational cost and separator assumptions.
 
 Sigma selection is evaluated in two stages:
 
