@@ -1,0 +1,81 @@
+{
+  "review_id": "jaes_aar_conceptual_search_2026_11_30",
+  "created_at": "2026-11-30T19:58:13-03:00",
+  "review_question": "Which publications define, implement, or evaluate auditory augmented reality or augmented-hearing systems, particularly in relation to hearing aids and hearables?",
+  "searches": [
+    {
+      "database": "Web of Science Core Collection",
+      "database_id": "wos",
+      "search_date": "2026-11-30",
+      "field": "TS",
+      "query": "TS=(\n  \"augmented auditory reality\"\n  OR \"auditory augmented reality\"\n  OR \"audio augmented reality\"\n  OR \"augmented reality audio\"\n  OR \"augmented hearing\"\n  OR\n  (\n    \"augmented reality\"\n    AND\n    (\n      \"hearing aid*\"\n      OR hearable*\n      OR earable*\n    )\n  )\n)",
+      "export_file": "wos/query.bib",
+      "export_format": "BibTeX",
+      "sha256": "2f4e575139b07a71cf5080ca759cdc611e1dba22be3a278b359acd37eb197a3e",
+      "raw_record_count": 207,
+      "records_with_abstract": 203,
+      "records_with_doi": 169
+    },
+    {
+      "database": "Scopus",
+      "database_id": "scopus",
+      "search_date": "2026-11-30",
+      "field": "TITLE-ABS-KEY",
+      "query": "TITLE-ABS-KEY(\n  \"augmented auditory reality\"\n  OR \"auditory augmented reality\"\n  OR \"audio augmented reality\"\n  OR \"augmented reality audio\"\n  OR \"augmented hearing\"\n  OR\n  (\n    \"augmented reality\"\n    AND\n    (\n      \"hearing aid*\"\n      OR hearable*\n      OR earable*\n    )\n  )\n)",
+      "export_file": "scopus/query.bib",
+      "export_format": "BibTeX",
+      "sha256": "7da0d9eb97c2bb5888a736d622e0a7e6bf1431e1b81fd45c9523e7d7b5bca807",
+      "raw_record_count": 332,
+      "records_with_abstract": 329,
+      "records_with_doi": 240
+    }
+  ],
+  "deduplication": {
+    "method": "Exact normalized DOI, followed by normalized title",
+    "raw_total": 539,
+    "unique_total": 342,
+    "duplicates_removed": 197,
+    "records_present_in_both_databases": 190
+  },
+  "screening_policy": {
+    "level": "title_and_abstract",
+    "core_inclusion": "Directly defines the relevant AAR architecture or evaluates source separation, source-object remixing, target extraction, listener-intent control, spatially conditioned enhancement, or binaural spatial-cue preservation for augmented hearing.",
+    "supporting_inclusion": "Directly supports separator latency, listener-intent modeling, relevant egocentric datasets, real/virtual mixing, or perceptual evaluation needed to interpret the proposed pipeline.",
+    "exclusion": "Generic AAR applications; rendering/acoustics-only support; hear-through equalization; unrelated clinical/accessibility uses; and generic hearing-aid enhancement without independent source control.",
+    "principle": "An enabling technology is not included merely because the pipeline uses it; it must help answer the review question."
+  },
+  "previous_review_reference": {
+    "location": "../JAES/docs/literature_screening",
+    "abstract_screened_records": 122,
+    "full_text_screened_records": 40
+  },
+  "screening_results": {
+    "raw_records": 539,
+    "unique_records_screened": 342,
+    "duplicates_removed": 197,
+    "include_core": 19,
+    "include_supporting": 8,
+    "awaiting_full_text": 0,
+    "exclude": 315,
+    "priority_A_read_now": 14,
+    "priority_B_read_if_time": 12,
+    "priority_C_reference_only": 1,
+    "screening_level": "title_and_abstract",
+    "records_with_abstract": 337,
+    "records_without_abstract": 5,
+    "exclusion_reason_counts": {
+      "AAR application or interaction study without source-object remixing or separator requirements.": 100,
+      "Rendering or acoustic-modeling support only; not needed to answer the source-remixing question.": 56,
+      "Outside the review's narrowly defined source-remixing and separator-requirements scope.": 36,
+      "Clinical, accessibility, or safety application without the required source-remixing pipeline.": 32,
+      "Hear-through, equalization, or device-transparency support rather than independent source control.": 30,
+      "AAR-adjacent study without direct evidence for source separation, remixing, or intent-controlled enhancement.": 27,
+      "Publication container rather than an individual study.": 17,
+      "Generic enhancement or separation without direct AAR object control, listener intent, or scene remixing.": 13,
+      "Conference-stage vision is superseded here by the fuller 2020 interactive auditory mediated reality study.": 1,
+      "Later book chapter by the same authors substantially overlaps the retained 2024 brain-controlled augmented-hearing article.": 1,
+      "Earlier taxonomy extraction is superseded here by the 2024 grounded-theory taxonomy and definition.": 1,
+      "Directional-microphone proof of concept without separated source objects, remixing, or separator requirements.": 1
+    }
+  }
+}

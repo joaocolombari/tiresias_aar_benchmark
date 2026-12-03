@@ -1,0 +1,77 @@
+experiment_id: jaes_local_pilot
+seed: 20261202
+
+paths:
+  ears_root: "../datasets/EARS"
+  mmhr_sofa: "../datasets/MMHR-HRIR/KEMAR_s.sofa"
+  output_root: "../outputs"
+
+audio:
+  sample_rate_hz: 44100
+  segment_duration_s: 4.0
+  source_rms_dbfs: -26.0
+
+speech:
+  speakers:
+    train: 2
+    validation: 2
+    test: 2
+  segments_per_speaker: 1
+  scenes:
+    train: 1
+    validation: 1
+    test: 1
+
+spatial:
+  receiver_indices: [0, 1]
+  elevation_deg: 0.0
+  positive_azimuth_direction: left
+  geometries_deg:
+    - [-15.0, 15.0]
+    - [-30.0, 30.0]
+    - [-60.0, 0.0]
+    - [0.0, 60.0]
+
+attention:
+  head_yaw_mode: source_a
+  head_yaw_deg: 0.0
+  sigma_deg: 30.0
+  maximum_gain_db: 10.0
+
+spatial_envelope:
+  hrir_configurations:
+    - hats: KEMAR
+      microphone: ears
+      sofa_path: "../datasets/MMHR-HRIR/KEMAR_s.sofa"
+      receiver_indices: [0, 1]
+  scene_centers_deg: [-60, -50, -40, -30, -20, -10, 0, 10, 20, 30, 40, 50, 60]
+  source_separations_deg: [10, 20, 30, 40, 60, 90, 120]
+  source_azimuth_range_deg: [-90, 90]
+  sigma_values_deg: [2, 4, 6, 8, 10, 12, 14, 16, 18, 20, 22, 24, 26, 28, 30, 32, 34, 36, 38, 40, 42, 44, 46, 48, 50, 52, 54, 56, 58, 60]
+
+sigma_intelligibility:
+  enabled: true
+  speech_styles: [regular, loud, whisper, slow, fast, lowpitch, highpitch]
+  pairs_per_style: 3
+  head_angle_step_deg: 4
+  interferer_sides: [-1, 1]
+  candidate_mode: coarse_to_fine
+  coarse_sigma_step_deg: 4
+  refinement_radius_deg: 4
+  geometric_top_k: 3
+  fixed_sigma_values_deg: []
+  evaluation_duration_s: 2.0
+  mbstoi_grid_coarseness: 10
+  practical_equivalence_margin: 0.01
+  bootstrap_samples: 5000
+  bootstrap_seed: 20261203
+  convergence_enabled: true
+  convergence_separation_deg: 60
+  convergence_pair_count: 3
+  convergence_head_angle_step_deg: 2
+  convergence_mbstoi_tolerance: 0.005
+  workers: 0
+
+oracles:
+  delay_ms: [0, 5, 10, 15, 20, 25, 30, 35, 40, 45, 50]
+  leakage_sdr_db: [.inf, 40, 35, 30, 27.5, 25, 22.5, 20, 17.5, 15, 12.5, 10, 7.5, 5, 2.5, 0]

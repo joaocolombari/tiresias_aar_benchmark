@@ -115,18 +115,129 @@ results.
 
 ## Geometry And Sigma
 
-The design must vary both angular separation and absolute source position so
-that lateral position is not confounded with separation. The exact grid remains
-to be frozen after confirming computational cost and separator assumptions.
+Experiment I evaluates sigma before introducing HATS or separator-specific
+effects. The intended source is fixed at zero degrees and the interferer is
+balanced across the two mirrored positions at plus and minus the source
+separation. Head error is evaluated from minus half to plus half the
+separation, the common region in which the intended source remains the nearest
+source for both mirrored scenes.
+
+For every sigma and separation, the primary score is the angular mean of the
+balanced controller `delta_tir_db`, calculated by trapezoidal integration and
+normalization by interval width. This formulation tests the hypothesized
+tradeoff directly: narrow widths provide strong local selectivity but poor
+angular usability, while broad widths reinforce more of the unintended
+source. The aligned value, interval minimum and target gain at the boundary
+remain separate diagnostics.
+
+The winning sigma is selected independently for each separation. The
+`sigma <= separation/2` relationship is treated as a hypothesis and plotted as
+a reference boundary, not imposed as a selection constraint. This geometric
+policy is then checked with rendered speech before it is frozen for real-
+separator test data.
+
+The validation uses three speaker-disjoint sentence pairs from each of the
+seven lexical EARS production styles: regular, loud, whisper, slow, fast, low
+pitch and high pitch. The geometric stage evaluates sigma from 2 to 60 degrees
+in 2-degree steps. MBSTOI uses a coarse-to-fine search: a 4-degree sigma grid
+followed by 2-degree refinement within 4 degrees of the coarse winner. The
+interferer is evaluated on both sides and head orientation spans minus
+half-separation to plus half-separation in 4-degree steps. The output under
+perfect, zero-delay source estimates is compared with the clean binaural
+target using MBSTOI.
+
+Mirrored interferers are averaged at each angle, after which the MBSTOI curve
+is integrated by the trapezoidal rule and normalized by angular width. This
+produces one score per `pair_id`, sigma, separation and HATS. A deterministic
+bootstrap over the 21 pair-level analysis units gives a 95% confidence interval. A sigma is
+practically equivalent to the winner when its mean differs by at most 0.01 and
+their confidence intervals overlap. The policy is selected on validation data
+and later reported on held-out speakers, HATS, microphone configurations and
+real separators. Control/source-estimate delay remains excluded from
+Experiment I so geometric width and temporal alignment are not conflated.
+
+An automatic convergence audit uses three pairs drawn from different speech
+styles at 60-degree source separation. It restores the exhaustive 2-degree
+sigma and head-angle grids and compares their winner with the adaptive search.
+The adaptive search is accepted when the exhaustive MBSTOI penalty at its
+selected sigma is no greater than 0.005.
+
+The operating-envelope analysis varies scene center and source separation as
+independent factors. With head forward fixed at zero degrees, a geometry is
+defined by
+
+```text
+source_A = scene_center - separation / 2
+source_B = scene_center + separation / 2
+```
+
+Only geometries inside the configured azimuth range are retained. The source
+nearest head forward is the target; both target assignments are retained for
+symmetric angular ties. This exposes centered, lateral and asymmetric source
+pairs without confounding absolute position with separation.
+
+For the perfect scalar-gain controller, `delta_tir_db` equals target gain minus
+interferer gain. It is therefore the geometry-dependent selectivity of the
+attention law and is mathematically independent of HATS. The HATS and
+microphone comparisons use input TIR and absolute output TIR, including
+left/right, better-ear and worse-ear values. Real-separator comparisons add
+the effects of spatially dependent separation errors.
+
+The executable pilot uses scene centers from -60 to +60 degrees in 10-degree
+steps; separations of 10, 20, 30, 40, 60, 90 and 120 degrees; and sigma values
+from 2 to 60 degrees in 2-degree steps. The two-degree sigma grid matches the
+azimuth resolution of the primary MMHR-HRIR corpus and is retained in the
+definitive policy analysis.
 
 Sigma selection is evaluated in two stages:
 
-1. Determine `sigma*(separation)` using oracle conditions on validation data.
-2. Freeze the resulting policy and compare it with the fixed 30-degree SOBRAC
-   baseline on the test data and across real separators.
+1. Use the controller-level angular score to propose `sigma*(separation)`.
+2. Check that proposal against MBSTOI on validation speech and freeze the
+   resulting policy.
+3. Evaluate the frozen policy on held-out speech, HATS, microphone
+   configurations and real separators.
 
 A simple linear or piecewise policy is preferred over an unconstrained lookup
 if its validation performance is comparable.
+
+## Delay And Leakage Surface
+
+Delay and leakage are crossed rather than tested as isolated examples. The
+pilot uses delays from 0 to 50 ms in 5 ms steps. Leakage spans
+ideal separation and finite separator SDR values from 40 to 0 dB, with 2.5 or
+5 dB spacing. The complete surface is evaluated against `ORACLE0`; no single
+10 dB leakage setting represents separator behavior.
+
+The controlled surface answers how the architecture degrades under known
+impairments. Real separators are then located relative to that surface using
+their measured delay, leakage, target retention and final AAR output.
+
+The primary delay/leakage outcome is MBSTOI loss relative to `ORACLE0`. The
+clean binaural target is the common reference for both scores; `ORACLE0` is not
+used as a clean-speech reference. Projected TIR is retained only as a waveform
+diagnostic because a delayed source image cannot be represented by a scalar
+projection onto its undelayed reference. Component-energy TIR remains the
+preferred selectivity measure for zero-delay leakage analysis.
+
+Specifically, the projected metric fits
+`y = c_A x_A + c_B x_B + r` using undelayed binaural references and computes
+`10 log10(||c_A x_A||^2 / ||c_B x_B||^2)`. The residual `r` is excluded. When
+the output contains `x_A[n-tau]`, short-lag waveform decorrelation transfers
+physically present target energy into `r`, creating a delay-dependent TIR loss
+that reflects reference misalignment as well as system behavior. It therefore
+cannot define the separator latency requirement.
+
+At the configured 10 dB maximum gain, delayed target reinforcement has
+amplitude `g_A - 1 = 2.162` relative to the direct target image. The delayed
+copy can thus cause real comb filtering and envelope distortion. MBSTOI is used
+to quantify the resulting predicted binaural-intelligibility loss without
+discarding delayed target energy solely because of waveform misalignment.
+
+At zero delay, every leakage value is also evaluated over the complete spatial
+factorial design. This produces a position-by-separation leakage envelope
+rather than extrapolating spatial behavior from a single 10 dB setting. The
+generated `spatial_scene_manifest.csv` is the common geometry/HATS definition
+for later real-separator runs.
 
 ## Metrics
 
@@ -190,11 +301,12 @@ reviewed, the submodule pointer committed and the affected benchmark results
 regenerated. Files from the submodule are not copied into this repository.
 
 The two repositories currently contain overlapping planning material. For the
-joint experiment, this document defines the system-level questions and common
-evaluation contract. The submodule documentation remains authoritative for
-separator-specific implementation and evidence. Contradictory methodological
-choices must be resolved before either document is used to generate final
-results.
+joint experiment, this document and the executable parent pipeline define the
+system-level questions and common evaluation contract. The submodule
+documentation remains authoritative for separator-specific implementation and
+evidence. Proposed changes to corpora, splits, geometry, signal model, delay
+treatment, metrics or interchange files must be flagged and discussed before
+implementation; they must not enter implicitly through a submodule update.
 
 ## Immediate Gate
 

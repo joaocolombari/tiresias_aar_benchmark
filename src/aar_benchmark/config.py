@@ -1,0 +1,310 @@
+from __future__ import annotations
+
+import math
+from pathlib import Path
+from typing import Any
+
+import yaml
+
+from .models import (
+    AttentionConfig,
+    AudioConfig,
+    BenchmarkConfig,
+    HrirConfiguration,
+    OracleCondition,
+    SpatialConfig,
+    SpatialEnvelopeConfig,
+    SigmaIntelligibilityConfig,
+)
+
+
+class ConfigError(ValueError):
+    pass
+
+
+def _mapping(value: Any, name: str) -> dict[str, Any]:
+    if not isinstance(value, dict):
+        raise ConfigError(f"{name} must be a mapping")
+    return value
+
+
+def _positive(value: Any, name: str) -> float:
+    number = float(value)
+    if not math.isfinite(number) or number <= 0:
+        raise ConfigError(f"{name} must be finite and positive")
+    return number
+
+
+def load_config(path: str | Path) -> BenchmarkConfig:
+    config_path = Path(path).resolve()
+    raw = yaml.safe_load(config_path.read_text(encoding="utf-8"))
+    root = _mapping(raw, "configuration")
+    paths = _mapping(root.get("paths"), "paths")
+    audio = _mapping(root.get("audio"), "audio")
+    speech = _mapping(root.get("speech"), "speech")
+    spatial = _mapping(root.get("spatial"), "spatial")
+    attention = _mapping(root.get("attention"), "attention")
+    oracles = _mapping(root.get("oracles"), "oracles")
+    envelope = _mapping(root.get("spatial_envelope"), "spatial_envelope")
+    intelligibility = _mapping(
+        root.get("sigma_intelligibility", {}), "sigma_intelligibility"
+    )
+
+    direction = str(spatial.get("positive_azimuth_direction", "")).lower()
+    if direction not in {"left", "right"}:
+        raise ConfigError("spatial.positive_azimuth_direction must be left or right")
+
+    receivers = tuple(int(x) for x in spatial.get("receiver_indices", []))
+    if len(receivers) != 2 or min(receivers) < 0 or receivers[0] == receivers[1]:
+        raise ConfigError("spatial.receiver_indices must contain two distinct indices")
+
+    geometries = tuple(tuple(float(v) for v in pair) for pair in spatial.get("geometries_deg", []))
+    if not geometries or any(len(pair) != 2 or pair[0] == pair[1] for pair in geometries):
+        raise ConfigError("spatial.geometries_deg must contain distinct source-angle pairs")
+
+    speaker_counts = {str(k): int(v) for k, v in _mapping(speech.get("speakers"), "speech.speakers").items()}
+    scene_counts = {str(k): int(v) for k, v in _mapping(speech.get("scenes"), "speech.scenes").items()}
+    expected_splits = {"train", "validation", "test"}
+    if set(speaker_counts) != expected_splits or set(scene_counts) != expected_splits:
+        raise ConfigError("speech speakers and scenes must define train, validation and test")
+    if any(v < 2 for v in speaker_counts.values()) or any(v < 1 for v in scene_counts.values()):
+        raise ConfigError("each split needs at least two speakers and one scene")
+
+    conditions: list[OracleCondition] = []
+    names: set[str] = set()
+    delay_grid = oracles.get("delay_ms")
+    leakage_grid = oracles.get("leakage_sdr_db")
+    if delay_grid is not None or leakage_grid is not None:
+        if not isinstance(delay_grid, list) or not isinstance(leakage_grid, list):
+            raise ConfigError("oracles.delay_ms and oracles.leakage_sdr_db must both be lists")
+        delays = sorted({float(value) for value in delay_grid})
+        leakages = sorted({float(value) for value in leakage_grid}, reverse=True)
+        if not delays or any(value < 0 or not math.isfinite(value) for value in delays):
+            raise ConfigError("oracles.delay_ms contains an invalid value")
+        if not leakages or any(not (math.isinf(value) or value >= 0) for value in leakages):
+            raise ConfigError("oracles.leakage_sdr_db contains an invalid value")
+        conditions.append(OracleCondition("UNPROC", 0.0, math.inf))
+        names.add("UNPROC")
+        for delay_ms in delays:
+            for leakage_db in leakages:
+                leakage_name = "INF" if math.isinf(leakage_db) else f"{leakage_db:g}"
+                name = "ORACLE0" if delay_ms == 0 and math.isinf(leakage_db) else (
+                    f"ORACLE-T{delay_ms:g}-L{leakage_name}"
+                )
+                if name not in names:
+                    conditions.append(OracleCondition(name, delay_ms, leakage_db))
+                    names.add(name)
+    else:
+        for item in oracles.get("conditions", []):
+            row = _mapping(item, "oracle condition")
+            name = str(row.get("name", "")).strip().upper()
+            if not name or name in names:
+                raise ConfigError("oracle condition names must be non-empty and unique")
+            delay_ms = float(row.get("delay_ms", 0.0))
+            leakage_db = float(row.get("leakage_db", math.inf))
+            if delay_ms < 0 or not math.isfinite(delay_ms):
+                raise ConfigError(f"invalid delay for {name}")
+            if not (math.isinf(leakage_db) or leakage_db >= 0):
+                raise ConfigError(f"invalid leakage for {name}")
+            conditions.append(OracleCondition(name, delay_ms, leakage_db))
+            names.add(name)
+    if "UNPROC" not in names or "ORACLE0" not in names:
+        raise ConfigError("oracles.conditions must include UNPROC and ORACLE0")
+
+    head_yaw_mode = str(attention.get("head_yaw_mode", "fixed")).lower()
+    if head_yaw_mode not in {"fixed", "source_a"}:
+        raise ConfigError("attention.head_yaw_mode must be fixed or source_a")
+
+    base = config_path.parent
+    resolve = lambda value: (base / Path(str(value))).resolve() if not Path(str(value)).is_absolute() else Path(str(value))
+    hrir_configurations: list[HrirConfiguration] = []
+    for item in envelope.get("hrir_configurations", []):
+        row = _mapping(item, "spatial_envelope.hrir_configuration")
+        receiver_indices = tuple(int(value) for value in row.get("receiver_indices", []))
+        if len(receiver_indices) != 2 or receiver_indices[0] == receiver_indices[1] or min(receiver_indices) < 0:
+            raise ConfigError("each envelope receiver_indices must contain two distinct indices")
+        hats = str(row.get("hats", "")).strip()
+        microphone = str(row.get("microphone", "")).strip()
+        if not hats or not microphone:
+            raise ConfigError("each HRIR configuration needs hats and microphone names")
+        hrir_configurations.append(
+            HrirConfiguration(
+                hats=hats,
+                microphone=microphone,
+                sofa_path=resolve(row.get("sofa_path")),
+                receiver_indices=receiver_indices,
+            )
+        )
+    if not hrir_configurations:
+        raise ConfigError("spatial_envelope.hrir_configurations cannot be empty")
+
+    centers = tuple(float(value) for value in envelope.get("scene_centers_deg", []))
+    separations = tuple(float(value) for value in envelope.get("source_separations_deg", []))
+    sigmas = tuple(float(value) for value in envelope.get("sigma_values_deg", []))
+    azimuth_range = tuple(float(value) for value in envelope.get("source_azimuth_range_deg", []))
+    if not centers or not separations or any(value <= 0 for value in separations):
+        raise ConfigError("spatial envelope needs centers and positive separations")
+    if not sigmas or any(value <= 0 for value in sigmas):
+        raise ConfigError("spatial envelope sigma values must be positive")
+    if len(azimuth_range) != 2 or azimuth_range[0] >= azimuth_range[1]:
+        raise ConfigError("spatial envelope azimuth range must be [minimum, maximum]")
+
+    intelligibility_enabled = bool(intelligibility.get("enabled", False))
+    speech_styles = tuple(
+        str(value).strip().lower()
+        for value in intelligibility.get(
+            "speech_styles",
+            ["regular", "loud", "whisper", "slow", "fast", "lowpitch", "highpitch"],
+        )
+    )
+    pairs_per_style = int(intelligibility.get("pairs_per_style", 3))
+    head_angle_step_deg = float(intelligibility.get("head_angle_step_deg", 4.0))
+    interferer_sides = tuple(
+        int(value) for value in intelligibility.get("interferer_sides", [-1, 1])
+    )
+    candidate_mode = str(
+        intelligibility.get("candidate_mode", "coarse_to_fine")
+    ).strip().lower()
+    coarse_sigma_step_deg = float(intelligibility.get("coarse_sigma_step_deg", 4.0))
+    refinement_radius_deg = float(intelligibility.get("refinement_radius_deg", 4.0))
+    geometric_top_k = int(intelligibility.get("geometric_top_k", 3))
+    fixed_sigma_values = tuple(
+        float(value) for value in intelligibility.get("fixed_sigma_values_deg", [])
+    )
+    evaluation_duration_s = float(
+        intelligibility.get("evaluation_duration_s", audio.get("segment_duration_s"))
+    )
+    grid_coarseness = int(intelligibility.get("mbstoi_grid_coarseness", 10))
+    equivalence_margin = float(
+        intelligibility.get("practical_equivalence_margin", 0.01)
+    )
+    bootstrap_samples = int(intelligibility.get("bootstrap_samples", 5000))
+    bootstrap_seed = int(intelligibility.get("bootstrap_seed", root.get("seed")))
+    convergence_enabled = bool(intelligibility.get("convergence_enabled", True))
+    convergence_separation_deg = float(
+        intelligibility.get("convergence_separation_deg", 60.0)
+    )
+    convergence_pair_count = int(intelligibility.get("convergence_pair_count", 3))
+    convergence_head_step = float(
+        intelligibility.get("convergence_head_angle_step_deg", 2.0)
+    )
+    convergence_tolerance = float(
+        intelligibility.get("convergence_mbstoi_tolerance", 0.005)
+    )
+    workers = int(intelligibility.get("workers", 0))
+    if not speech_styles or any(not value for value in speech_styles):
+        raise ConfigError("sigma_intelligibility.speech_styles cannot be empty")
+    if pairs_per_style < 1 or head_angle_step_deg <= 0:
+        raise ConfigError("sigma intelligibility pairs and head-angle step must be positive")
+    if set(interferer_sides) - {-1, 1} or not interferer_sides:
+        raise ConfigError("sigma_intelligibility.interferer_sides may contain only -1 and 1")
+    if candidate_mode not in {"all", "geometric_top_k", "coarse_to_fine"}:
+        raise ConfigError(
+            "sigma_intelligibility.candidate_mode must be all, geometric_top_k "
+            "or coarse_to_fine"
+        )
+    if coarse_sigma_step_deg <= 0 or refinement_radius_deg < 0:
+        raise ConfigError("coarse sigma step must be positive and refinement radius non-negative")
+    if geometric_top_k < 1:
+        raise ConfigError("sigma_intelligibility.geometric_top_k must be positive")
+    if any(value not in sigmas for value in fixed_sigma_values):
+        raise ConfigError("fixed sigma values must also appear in spatial_envelope.sigma_values_deg")
+    if not 0 < evaluation_duration_s <= float(audio.get("segment_duration_s")):
+        raise ConfigError("sigma intelligibility duration must be positive and no longer than the audio segment")
+    if grid_coarseness < 1 or equivalence_margin < 0:
+        raise ConfigError("invalid MBSTOI grid coarseness or practical-equivalence margin")
+    if bootstrap_samples < 100 or workers < 0:
+        raise ConfigError("bootstrap_samples must be at least 100 and workers cannot be negative")
+    if convergence_separation_deg not in separations:
+        raise ConfigError("convergence separation must appear in source_separations_deg")
+    if (
+        convergence_pair_count < 1
+        or convergence_pair_count > pairs_per_style * len(speech_styles)
+        or convergence_head_step <= 0
+        or convergence_tolerance < 0
+    ):
+        raise ConfigError("invalid sigma-intelligibility convergence settings")
+    return BenchmarkConfig(
+        experiment_id=str(root.get("experiment_id", "")).strip(),
+        seed=int(root.get("seed")),
+        ears_root=resolve(paths.get("ears_root")),
+        mmhr_sofa=resolve(paths.get("mmhr_sofa")),
+        output_root=resolve(paths.get("output_root", "outputs")),
+        audio=AudioConfig(
+            sample_rate_hz=int(_positive(audio.get("sample_rate_hz"), "audio.sample_rate_hz")),
+            segment_duration_s=_positive(audio.get("segment_duration_s"), "audio.segment_duration_s"),
+            source_rms_dbfs=float(audio.get("source_rms_dbfs")),
+        ),
+        speaker_counts=speaker_counts,
+        segments_per_speaker=int(_positive(speech.get("segments_per_speaker"), "speech.segments_per_speaker")),
+        scene_counts=scene_counts,
+        spatial=SpatialConfig(receivers, float(spatial.get("elevation_deg", 0.0)), direction, geometries),
+        attention=AttentionConfig(
+            head_yaw_mode=head_yaw_mode,
+            head_yaw_deg=float(attention.get("head_yaw_deg", 0.0)),
+            sigma_deg=_positive(attention.get("sigma_deg"), "attention.sigma_deg"),
+            maximum_gain_db=float(attention.get("maximum_gain_db")),
+        ),
+        oracle_conditions=tuple(conditions),
+        spatial_envelope=SpatialEnvelopeConfig(
+            hrir_configurations=tuple(hrir_configurations),
+            scene_centers_deg=centers,
+            source_separations_deg=separations,
+            source_azimuth_range_deg=(azimuth_range[0], azimuth_range[1]),
+            sigma_values_deg=sigmas,
+        ),
+        sigma_intelligibility=SigmaIntelligibilityConfig(
+            enabled=intelligibility_enabled,
+            speech_styles=speech_styles,
+            pairs_per_style=pairs_per_style,
+            head_angle_step_deg=head_angle_step_deg,
+            interferer_sides=interferer_sides,
+            candidate_mode=candidate_mode,
+            coarse_sigma_step_deg=coarse_sigma_step_deg,
+            refinement_radius_deg=refinement_radius_deg,
+            geometric_top_k=geometric_top_k,
+            fixed_sigma_values_deg=fixed_sigma_values,
+            evaluation_duration_s=evaluation_duration_s,
+            mbstoi_grid_coarseness=grid_coarseness,
+            practical_equivalence_margin=equivalence_margin,
+            bootstrap_samples=bootstrap_samples,
+            bootstrap_seed=bootstrap_seed,
+            convergence_enabled=convergence_enabled,
+            convergence_separation_deg=convergence_separation_deg,
+            convergence_pair_count=convergence_pair_count,
+            convergence_head_angle_step_deg=convergence_head_step,
+            convergence_mbstoi_tolerance=convergence_tolerance,
+            workers=workers,
+        ),
+    )
+
+
+def validate_paths(config: BenchmarkConfig) -> list[str]:
+    errors: list[str] = []
+    if not config.experiment_id:
+        errors.append("experiment_id is empty")
+    if not config.ears_root.is_dir():
+        errors.append(f"EARS directory not found: {config.ears_root}")
+    else:
+        eligible_speakers = 0
+        for speaker in config.ears_root.iterdir():
+            if not speaker.is_dir() or speaker.name.startswith("."):
+                continue
+            audio_count = sum(
+                1
+                for path in speaker.rglob("*")
+                if path.is_file() and path.suffix.lower() in {".wav", ".flac"}
+            )
+            if audio_count >= config.segments_per_speaker:
+                eligible_speakers += 1
+        required_speakers = sum(config.speaker_counts.values())
+        if eligible_speakers < required_speakers:
+            errors.append(
+                f"EARS has {eligible_speakers} eligible speakers; {required_speakers} required"
+            )
+    if not config.mmhr_sofa.is_file():
+        errors.append(f"MMHR-HRIR SOFA file not found: {config.mmhr_sofa}")
+    for hrir in config.spatial_envelope.hrir_configurations:
+        if not hrir.sofa_path.is_file():
+            errors.append(f"MMHR-HRIR SOFA file not found: {hrir.sofa_path}")
+    return list(dict.fromkeys(errors))

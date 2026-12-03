@@ -1,0 +1,993 @@
+from __future__ import annotations
+
+import hashlib
+import json
+import logging
+import multiprocessing
+import os
+import re
+import sys
+import threading
+from concurrent.futures import ProcessPoolExecutor, as_completed
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any, Callable
+
+import numpy as np
+import pandas as pd
+from scipy.integrate import trapezoid
+
+from .attention import gaussian_attention_gain
+from .datasets import load_speech_segment
+from .metrics import mbstoi_score
+from .models import BenchmarkConfig, HrirConfiguration, SpeechItem
+from .spatial import HrirDatabase, render_binaural, wrap_degrees
+
+
+LOGGER = logging.getLogger("aar_benchmark.sigma_intelligibility")
+MbstoiFunction = Callable[[np.ndarray, np.ndarray, np.ndarray, np.ndarray, int, int], float]
+ProgressFunction = Callable[[int], None]
+
+
+@dataclass(frozen=True)
+class StylePair:
+    pair_id: str
+    style: str
+    target: SpeechItem
+    interferer: SpeechItem
+
+
+class _ProgressBar:
+    def __init__(self, total: int, completed: int = 0, label: str = "MBSTOI") -> None:
+        self.total = max(total, 1)
+        self.completed = min(completed, self.total)
+        self.label = label
+        self.enabled = sys.stderr.isatty()
+        self._lock = threading.Lock()
+        self._render()
+
+    def update(self, increment: int) -> None:
+        with self._lock:
+            self.completed = min(self.total, self.completed + increment)
+            self._render()
+
+    def close(self) -> None:
+        with self._lock:
+            self.completed = min(self.total, self.completed)
+            self._render(final=True)
+
+    def _render(self, final: bool = False) -> None:
+        if not self.enabled:
+            return
+        fraction = self.completed / self.total
+        width = 32
+        filled = min(width, int(round(width * fraction)))
+        bar = "#" * filled + "-" * (width - filled)
+        ending = "\n" if final else ""
+        print(
+            f"\r{self.label} [{bar}] {100.0 * fraction:6.2f}% "
+            f"({self.completed:,}/{self.total:,})",
+            end=ending,
+            file=sys.stderr,
+            flush=True,
+        )
+
+
+def _stable_order(paths: list[Path], seed: int, label: str) -> list[Path]:
+    return sorted(
+        paths,
+        key=lambda path: hashlib.sha256(
+            f"{seed}:{label}:{path.as_posix()}".encode()
+        ).digest(),
+    )
+
+
+def _sentence_identity(path: Path, style: str) -> str:
+    suffix = f"_{style}"
+    return path.stem[: -len(suffix)] if path.stem.endswith(suffix) else path.stem
+
+
+def select_ears_style_pairs(config: BenchmarkConfig) -> list[StylePair]:
+    """Select deterministic, speaker-disjoint sentence pairs within each style."""
+    by_style_and_speaker: dict[str, dict[str, list[Path]]] = {
+        style: {} for style in config.sigma_intelligibility.speech_styles
+    }
+    for path in sorted(config.ears_root.rglob("sentences_*.wav")):
+        if len(path.relative_to(config.ears_root).parts) < 2:
+            continue
+        speaker = path.relative_to(config.ears_root).parts[0]
+        for style in by_style_and_speaker:
+            if path.stem.endswith(f"_{style}"):
+                by_style_and_speaker[style].setdefault(speaker, []).append(path)
+                break
+
+    pairs: list[StylePair] = []
+    for style in config.sigma_intelligibility.speech_styles:
+        grouped = by_style_and_speaker[style]
+        speakers = _stable_order(
+            [Path(speaker) for speaker in grouped], config.seed, f"{style}:speakers"
+        )
+        required_speakers = 2 * config.sigma_intelligibility.pairs_per_style
+        if len(speakers) < required_speakers:
+            raise ValueError(
+                f"EARS subset needs {required_speakers} speakers with sentence material "
+                f"for style {style}; found {len(speakers)}"
+            )
+        for pair_index in range(config.sigma_intelligibility.pairs_per_style):
+            target_speaker = speakers[2 * pair_index].name
+            interferer_speaker = speakers[2 * pair_index + 1].name
+            target_path = _stable_order(
+                grouped[target_speaker], config.seed, f"{style}:{pair_index}:target"
+            )[0]
+            target_identity = _sentence_identity(target_path, style)
+            interferer_candidates = _stable_order(
+                grouped[interferer_speaker],
+                config.seed,
+                f"{style}:{pair_index}:interferer",
+            )
+            interferer_path = next(
+                (
+                    path
+                    for path in interferer_candidates
+                    if _sentence_identity(path, style) != target_identity
+                ),
+                interferer_candidates[0],
+            )
+            pair_id = f"{style}_{pair_index + 1:02d}"
+            pairs.append(
+                StylePair(
+                    pair_id=pair_id,
+                    style=style,
+                    target=SpeechItem(
+                        item_id=f"{pair_id}_{target_speaker}_target",
+                        speaker_id=target_speaker,
+                        split="validation",
+                        path=target_path,
+                    ),
+                    interferer=SpeechItem(
+                        item_id=f"{pair_id}_{interferer_speaker}_interferer",
+                        speaker_id=interferer_speaker,
+                        split="validation",
+                        path=interferer_path,
+                    ),
+                )
+            )
+    return pairs
+
+
+_mbstoi = mbstoi_score
+
+
+def _candidate_sigmas(
+    policy: pd.DataFrame,
+    separation_deg: float,
+    config: BenchmarkConfig,
+) -> list[float]:
+    available = list(config.spatial_envelope.sigma_values_deg)
+    if config.sigma_intelligibility.candidate_mode == "all":
+        return available
+    subset = policy.loc[
+        np.isclose(policy["source_separation_deg"], separation_deg)
+    ].sort_values("rank")
+    selected = subset.head(config.sigma_intelligibility.geometric_top_k)[
+        "sigma_deg"
+    ].astype(float).tolist()
+    selected.extend(config.sigma_intelligibility.fixed_sigma_values_deg)
+    return sorted(set(selected))
+
+
+def _fit_length(*signals: np.ndarray) -> tuple[np.ndarray, ...]:
+    length = max(len(signal) for signal in signals)
+    return tuple(
+        np.pad(signal, ((0, length - len(signal)), (0, 0)))
+        for signal in signals
+    )
+
+
+def _head_angle_grid(separation_deg: float, step_deg: float) -> np.ndarray:
+    lower = -separation_deg / 2.0
+    upper = separation_deg / 2.0
+    values = np.arange(lower, upper + step_deg * 0.25, step_deg, dtype=float)
+    values = np.concatenate((values, np.asarray([lower, 0.0, upper])))
+    values = np.unique(np.round(values, decimals=10))
+    return values[(values >= lower) & (values <= upper)]
+
+
+def _integrate_pair_scores(trials: pd.DataFrame) -> pd.DataFrame:
+    angular = (
+        trials.groupby(
+            [
+                "pair_id",
+                "speech_style",
+                "hrir_configuration",
+                "source_separation_deg",
+                "sigma_deg",
+                "head_yaw_deg",
+            ],
+            as_index=False,
+        )
+        .agg(
+            mbstoi=("mbstoi", "mean"),
+            mbstoi_unprocessed=("mbstoi_unprocessed", "mean"),
+            mbstoi_gain=("mbstoi_gain", "mean"),
+        )
+    )
+    group_columns = [
+        "pair_id",
+        "speech_style",
+        "hrir_configuration",
+        "source_separation_deg",
+        "sigma_deg",
+    ]
+    rows: list[dict[str, object]] = []
+    for keys, group in angular.groupby(group_columns, sort=True):
+        ordered = group.sort_values("head_yaw_deg")
+        angles = ordered["head_yaw_deg"].to_numpy(dtype=float)
+        width = float(angles[-1] - angles[0])
+        if width <= 0:
+            raise ValueError("MBSTOI angular integration requires at least two head angles")
+        rows.append(
+            {
+                **dict(zip(group_columns, keys, strict=True)),
+                "head_angle_count": len(angles),
+                "angular_mean_mbstoi": float(
+                    trapezoid(ordered["mbstoi"].to_numpy(dtype=float), angles) / width
+                ),
+                "angular_mean_mbstoi_unprocessed": float(
+                    trapezoid(
+                        ordered["mbstoi_unprocessed"].to_numpy(dtype=float), angles
+                    )
+                    / width
+                ),
+                "angular_mean_mbstoi_gain": float(
+                    trapezoid(ordered["mbstoi_gain"].to_numpy(dtype=float), angles)
+                    / width
+                ),
+            }
+        )
+    return pd.DataFrame(rows)
+
+
+def _bootstrap_interval(
+    values: np.ndarray,
+    samples: int,
+    seed: int,
+) -> tuple[float, float]:
+    rng = np.random.default_rng(seed)
+    indices = rng.integers(0, len(values), size=(samples, len(values)))
+    means = values[indices].mean(axis=1)
+    lower, upper = np.quantile(means, [0.025, 0.975])
+    return float(lower), float(upper)
+
+
+def summarize_sigma_intelligibility(
+    trials: pd.DataFrame,
+    policy: pd.DataFrame,
+    practical_margin: float,
+    bootstrap_samples: int = 5000,
+    bootstrap_seed: int = 20261203,
+) -> tuple[pd.DataFrame, pd.DataFrame]:
+    pair_scores = _integrate_pair_scores(trials)
+    ranking = (
+        pair_scores.groupby(["source_separation_deg", "sigma_deg"], as_index=False)
+        .agg(
+            mean_mbstoi=("angular_mean_mbstoi", "mean"),
+            median_mbstoi=("angular_mean_mbstoi", "median"),
+            std_mbstoi=("angular_mean_mbstoi", "std"),
+            mean_mbstoi_gain=("angular_mean_mbstoi_gain", "mean"),
+            median_mbstoi_gain=("angular_mean_mbstoi_gain", "median"),
+            positive_gain_fraction=(
+                "angular_mean_mbstoi_gain",
+                lambda values: float(np.mean(values > 0)),
+            ),
+            speech_pair_count=("pair_id", "nunique"),
+            speech_style_count=("speech_style", "nunique"),
+        )
+    )
+    ci_rows: list[dict[str, float]] = []
+    for (separation, sigma), group in pair_scores.groupby(
+        ["source_separation_deg", "sigma_deg"], sort=True
+    ):
+        digest = hashlib.sha256(
+            f"{bootstrap_seed}:{separation:g}:{sigma:g}".encode()
+        ).digest()
+        seed = int.from_bytes(digest[:8], "little")
+        lower, upper = _bootstrap_interval(
+            group["angular_mean_mbstoi"].to_numpy(dtype=float),
+            bootstrap_samples,
+            seed,
+        )
+        ci_rows.append(
+            {
+                "source_separation_deg": float(separation),
+                "sigma_deg": float(sigma),
+                "ci95_low_mbstoi": lower,
+                "ci95_high_mbstoi": upper,
+            }
+        )
+    ranking = ranking.merge(pd.DataFrame(ci_rows), on=["source_separation_deg", "sigma_deg"])
+    ranking["intelligibility_rank"] = ranking.groupby("source_separation_deg")[
+        "mean_mbstoi"
+    ].rank(method="first", ascending=False).astype(int)
+    geometric_winners = policy.loc[policy["optimal"], ["source_separation_deg", "sigma_deg"]].rename(
+        columns={"sigma_deg": "geometric_sigma_deg"}
+    )
+    ranking = ranking.merge(geometric_winners, on="source_separation_deg", how="left")
+    ranking["geometric_policy"] = np.isclose(
+        ranking["sigma_deg"], ranking["geometric_sigma_deg"]
+    )
+    best = ranking.groupby("source_separation_deg")["mean_mbstoi"].transform("max")
+    ranking["mbstoi_loss_vs_best"] = best - ranking["mean_mbstoi"]
+    best_intervals = ranking.loc[
+        ranking["intelligibility_rank"] == 1,
+        ["source_separation_deg", "ci95_low_mbstoi", "ci95_high_mbstoi"],
+    ].rename(
+        columns={
+            "ci95_low_mbstoi": "best_ci95_low_mbstoi",
+            "ci95_high_mbstoi": "best_ci95_high_mbstoi",
+        }
+    )
+    ranking = ranking.merge(best_intervals, on="source_separation_deg", how="left")
+    intervals_overlap = (
+        ranking["ci95_high_mbstoi"] >= ranking["best_ci95_low_mbstoi"]
+    ) & (ranking["ci95_low_mbstoi"] <= ranking["best_ci95_high_mbstoi"])
+    ranking["practically_equivalent_to_best"] = (
+        ranking["mbstoi_loss_vs_best"] <= practical_margin
+    ) & intervals_overlap
+    ranking = ranking.sort_values(
+        ["source_separation_deg", "intelligibility_rank", "sigma_deg"]
+    ).reset_index(drop=True)
+    return ranking, pair_scores
+
+
+def _evaluate_pair(
+    config: BenchmarkConfig,
+    pair: StylePair,
+    hrir_config: HrirConfiguration,
+    candidate_map: dict[float, tuple[float, ...]],
+    metric: MbstoiFunction,
+    progress: ProgressFunction | None = None,
+    head_angle_step_deg: float | None = None,
+) -> list[dict[str, object]]:
+    evaluation_samples = int(
+        round(
+            config.sigma_intelligibility.evaluation_duration_s
+            * config.audio.sample_rate_hz
+        )
+    )
+    target_mono = load_speech_segment(pair.target, config)[:evaluation_samples]
+    interferer_mono = load_speech_segment(pair.interferer, config)[:evaluation_samples]
+    hrir = HrirDatabase(
+        hrir_config.sofa_path,
+        hrir_config.receiver_indices,
+        config.audio.sample_rate_hz,
+    )
+    rows: list[dict[str, object]] = []
+    angle_step = head_angle_step_deg or config.sigma_intelligibility.head_angle_step_deg
+    for separation_deg, sigmas in sorted(candidate_map.items()):
+        half_width = separation_deg / 2.0
+        head_angles = _head_angle_grid(
+            separation_deg, angle_step
+        )
+        for head_yaw_deg in head_angles:
+            for interferer_side in config.sigma_intelligibility.interferer_sides:
+                target_azimuth_deg = 0.0
+                interferer_azimuth_deg = interferer_side * separation_deg
+                target_relative_deg = float(
+                    wrap_degrees(target_azimuth_deg - head_yaw_deg)
+                )
+                interferer_relative_deg = float(
+                    wrap_degrees(interferer_azimuth_deg - head_yaw_deg)
+                )
+                if config.spatial.positive_azimuth_direction == "right":
+                    target_relative_deg *= -1.0
+                    interferer_relative_deg *= -1.0
+                target_hrir = hrir.select(target_relative_deg, config.spatial.elevation_deg)
+                interferer_hrir = hrir.select(
+                    interferer_relative_deg, config.spatial.elevation_deg
+                )
+                target = render_binaural(target_mono, target_hrir.impulse_responses)
+                interferer = render_binaural(
+                    interferer_mono, interferer_hrir.impulse_responses
+                )
+                target, interferer = _fit_length(target, interferer)
+                unprocessed = target + interferer
+                unprocessed_score = metric(
+                    target[:, 0],
+                    target[:, 1],
+                    unprocessed[:, 0],
+                    unprocessed[:, 1],
+                    config.audio.sample_rate_hz,
+                    config.sigma_intelligibility.mbstoi_grid_coarseness,
+                )
+                for sigma_deg in sigmas:
+                    _, target_gain_db, target_gain = gaussian_attention_gain(
+                        target_azimuth_deg,
+                        float(head_yaw_deg),
+                        sigma_deg,
+                        config.attention.maximum_gain_db,
+                    )
+                    _, interferer_gain_db, interferer_gain = gaussian_attention_gain(
+                        interferer_azimuth_deg,
+                        float(head_yaw_deg),
+                        sigma_deg,
+                        config.attention.maximum_gain_db,
+                    )
+                    output = target_gain * target + interferer_gain * interferer
+                    score = metric(
+                        target[:, 0],
+                        target[:, 1],
+                        output[:, 0],
+                        output[:, 1],
+                        config.audio.sample_rate_hz,
+                        config.sigma_intelligibility.mbstoi_grid_coarseness,
+                    )
+                    rows.append(
+                        {
+                            "pair_id": pair.pair_id,
+                            "speech_style": pair.style,
+                            "target_item_id": pair.target.item_id,
+                            "target_path": str(pair.target.path),
+                            "interferer_item_id": pair.interferer.item_id,
+                            "interferer_path": str(pair.interferer.path),
+                            "hats": hrir_config.hats,
+                            "microphone": hrir_config.microphone,
+                            "hrir_configuration": hrir_config.label,
+                            "source_separation_deg": separation_deg,
+                            "head_error_fraction": float(head_yaw_deg / half_width),
+                            "head_yaw_deg": float(head_yaw_deg),
+                            "interferer_side": interferer_side,
+                            "target_relative_deg": target_relative_deg,
+                            "interferer_relative_deg": interferer_relative_deg,
+                            "target_selected_hrir_deg": target_hrir.selected_azimuth_deg,
+                            "interferer_selected_hrir_deg": interferer_hrir.selected_azimuth_deg,
+                            "sigma_deg": sigma_deg,
+                            "target_gain_db": target_gain_db,
+                            "interferer_gain_db": interferer_gain_db,
+                            "mbstoi": score,
+                            "mbstoi_unprocessed": unprocessed_score,
+                            "mbstoi_gain": score - unprocessed_score,
+                        }
+                    )
+                if progress is not None:
+                    progress(1 + len(sigmas))
+    return rows
+
+
+def _evaluate_pair_task(
+    config: BenchmarkConfig,
+    pair: StylePair,
+    hrir_config: HrirConfiguration,
+    candidate_map: dict[float, tuple[float, ...]],
+    progress_queue: Any,
+    head_angle_step_deg: float,
+) -> list[dict[str, object]]:
+    return _evaluate_pair(
+        config,
+        pair,
+        hrir_config,
+        candidate_map,
+        _mbstoi,
+        progress_queue.put,
+        head_angle_step_deg,
+    )
+
+
+def _consume_progress(progress_queue: Any, progress: _ProgressBar) -> None:
+    while True:
+        increment = progress_queue.get()
+        if increment is None:
+            return
+        progress.update(int(increment))
+
+
+def _task_checkpoint_path(
+    run_dir: Path,
+    config: BenchmarkConfig,
+    pair: StylePair,
+    hrir_config: HrirConfiguration,
+    candidate_map: dict[float, tuple[float, ...]],
+    metric: MbstoiFunction,
+    stage_name: str,
+    head_angle_step_deg: float,
+) -> Path:
+    fingerprint_payload = {
+        "pair_id": pair.pair_id,
+        "target": str(pair.target.path.resolve()),
+        "interferer": str(pair.interferer.path.resolve()),
+        "hrir": str(hrir_config.sofa_path.resolve()),
+        "receivers": list(hrir_config.receiver_indices),
+        "sample_rate_hz": config.audio.sample_rate_hz,
+        "evaluation_duration_s": config.sigma_intelligibility.evaluation_duration_s,
+        "head_angle_step_deg": head_angle_step_deg,
+        "interferer_sides": list(config.sigma_intelligibility.interferer_sides),
+        "maximum_gain_db": config.attention.maximum_gain_db,
+        "candidate_map": {
+            f"{separation:g}": list(sigmas)
+            for separation, sigmas in sorted(candidate_map.items())
+        },
+        "metric": f"{metric.__module__}.{metric.__qualname__}",
+    }
+    fingerprint = hashlib.sha256(
+        json.dumps(fingerprint_payload, sort_keys=True).encode()
+    ).hexdigest()[:12]
+    safe_label = re.sub(r"[^A-Za-z0-9_.-]+", "_", hrir_config.label)
+    return (
+        run_dir
+        / "checkpoints"
+        / "sigma_intelligibility"
+        / f"{stage_name}__{safe_label}__{pair.pair_id}__{fingerprint}.csv"
+    )
+
+
+def _write_checkpoint(path: Path, rows: list[dict[str, object]]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = path.with_suffix(".tmp")
+    pd.DataFrame(rows).to_csv(temporary, index=False)
+    temporary.replace(path)
+
+
+def _coarse_candidate_map(
+    policy: pd.DataFrame,
+    config: BenchmarkConfig,
+) -> dict[float, tuple[float, ...]]:
+    available = sorted(config.spatial_envelope.sigma_values_deg)
+    minimum = available[0]
+    step = config.sigma_intelligibility.coarse_sigma_step_deg
+    coarse = {
+        value
+        for value in available
+        if np.isclose((value - minimum) % step, 0.0, atol=1e-8)
+    }
+    coarse.add(available[-1])
+    coarse.update(config.sigma_intelligibility.fixed_sigma_values_deg)
+    candidate_map: dict[float, tuple[float, ...]] = {}
+    for separation in config.spatial_envelope.source_separations_deg:
+        geometric = policy.loc[
+            np.isclose(policy["source_separation_deg"], separation) & policy["optimal"],
+            "sigma_deg",
+        ]
+        selected = set(coarse)
+        if not geometric.empty:
+            selected.add(float(geometric.iloc[0]))
+        candidate_map[float(separation)] = tuple(sorted(selected))
+    return candidate_map
+
+
+def _refined_candidate_map(
+    coarse_map: dict[float, tuple[float, ...]],
+    coarse_ranking: pd.DataFrame,
+    config: BenchmarkConfig,
+) -> dict[float, tuple[float, ...]]:
+    available = config.spatial_envelope.sigma_values_deg
+    radius = config.sigma_intelligibility.refinement_radius_deg
+    refined: dict[float, tuple[float, ...]] = {}
+    for separation, coarse_sigmas in coarse_map.items():
+        winner = float(
+            coarse_ranking.loc[
+                np.isclose(coarse_ranking["source_separation_deg"], separation)
+                & (coarse_ranking["intelligibility_rank"] == 1),
+                "sigma_deg",
+            ].iloc[0]
+        )
+        selected = set(coarse_sigmas)
+        selected.update(value for value in available if abs(value - winner) <= radius)
+        refined[separation] = tuple(sorted(selected))
+    return refined
+
+
+def _select_convergence_pairs(
+    pairs: list[StylePair], count: int
+) -> list[StylePair]:
+    by_style: dict[str, list[StylePair]] = {}
+    for pair in pairs:
+        by_style.setdefault(pair.style, []).append(pair)
+    selected: list[StylePair] = []
+    pair_index = 0
+    while len(selected) < count:
+        added = False
+        for style_pairs in by_style.values():
+            if pair_index < len(style_pairs):
+                selected.append(style_pairs[pair_index])
+                added = True
+                if len(selected) == count:
+                    return selected
+        if not added:
+            break
+        pair_index += 1
+    return selected
+
+
+def _evaluate_stage(
+    config: BenchmarkConfig,
+    run_dir: Path,
+    pairs: list[StylePair],
+    candidate_map: dict[float, tuple[float, ...]],
+    metric: MbstoiFunction,
+    stage_name: str,
+    head_angle_step_deg: float,
+) -> tuple[list[dict[str, object]], int]:
+    candidate_map = {
+        separation: tuple(sigmas)
+        for separation, sigmas in candidate_map.items()
+        if sigmas
+    }
+    if not candidate_map:
+        return [], 0
+    tasks = [
+        (pair, hrir_config)
+        for hrir_config in config.spatial_envelope.hrir_configurations
+        for pair in pairs
+    ]
+    side_count = len(config.sigma_intelligibility.interferer_sides)
+    calls_per_task = side_count * sum(
+        len(_head_angle_grid(separation, head_angle_step_deg)) * (len(sigmas) + 1)
+        for separation, sigmas in candidate_map.items()
+    )
+    estimated_calls = len(tasks) * calls_per_task
+    LOGGER.info(
+        "%s: %d pair/HATS tasks and %d estimated MBSTOI calls",
+        stage_name,
+        len(tasks),
+        estimated_calls,
+    )
+    workers = config.sigma_intelligibility.workers or min(
+        8, os.cpu_count() or 1, len(tasks)
+    )
+    rows: list[dict[str, object]] = []
+    pending: list[tuple[StylePair, HrirConfiguration, Path]] = []
+    for pair, hrir_config in tasks:
+        checkpoint = _task_checkpoint_path(
+            run_dir,
+            config,
+            pair,
+            hrir_config,
+            candidate_map,
+            metric,
+            stage_name,
+            head_angle_step_deg,
+        )
+        if checkpoint.is_file():
+            rows.extend(pd.read_csv(checkpoint).to_dict(orient="records"))
+            LOGGER.info(
+                "%s checkpoint loaded: %s (%s)",
+                stage_name,
+                pair.pair_id,
+                hrir_config.label,
+            )
+        else:
+            pending.append((pair, hrir_config, checkpoint))
+    progress = _ProgressBar(
+        estimated_calls,
+        completed=(len(tasks) - len(pending)) * calls_per_task,
+        label=stage_name,
+    )
+    try:
+        if metric is _mbstoi and workers > 1:
+            with multiprocessing.Manager() as manager:
+                progress_queue = manager.Queue()
+                progress_thread = threading.Thread(
+                    target=_consume_progress,
+                    args=(progress_queue, progress),
+                    daemon=True,
+                )
+                progress_thread.start()
+                try:
+                    with ProcessPoolExecutor(max_workers=workers) as executor:
+                        futures = {
+                            executor.submit(
+                                _evaluate_pair_task,
+                                config,
+                                pair,
+                                hrir_config,
+                                candidate_map,
+                                progress_queue,
+                                head_angle_step_deg,
+                            ): (pair, hrir_config, checkpoint)
+                            for pair, hrir_config, checkpoint in pending
+                        }
+                        for completed, future in enumerate(
+                            as_completed(futures), start=1
+                        ):
+                            task_rows = future.result()
+                            rows.extend(task_rows)
+                            pair, hrir_config, checkpoint = futures[future]
+                            _write_checkpoint(checkpoint, task_rows)
+                            LOGGER.info(
+                                "%s pair completed %d/%d: %s (%s)",
+                                stage_name,
+                                completed,
+                                len(pending),
+                                pair.pair_id,
+                                hrir_config.label,
+                            )
+                finally:
+                    progress_queue.put(None)
+                    progress_thread.join()
+        else:
+            for completed, (pair, hrir_config, checkpoint) in enumerate(
+                pending, start=1
+            ):
+                task_rows = _evaluate_pair(
+                    config,
+                    pair,
+                    hrir_config,
+                    candidate_map,
+                    metric,
+                    progress.update,
+                    head_angle_step_deg,
+                )
+                rows.extend(task_rows)
+                _write_checkpoint(checkpoint, task_rows)
+                LOGGER.info(
+                    "%s pair completed %d/%d: %s (%s)",
+                    stage_name,
+                    completed,
+                    len(pending),
+                    pair.pair_id,
+                    hrir_config.label,
+                )
+    finally:
+        progress.close()
+    return rows, estimated_calls
+
+
+def run_sigma_intelligibility(
+    config: BenchmarkConfig,
+    run_dir: Path,
+    metric: MbstoiFunction = _mbstoi,
+) -> tuple[Path, Path, Path] | None:
+    if not config.sigma_intelligibility.enabled:
+        return None
+    policy_path = run_dir / "metrics" / "sigma_policy_by_separation.csv"
+    if not policy_path.is_file():
+        raise FileNotFoundError(f"missing geometric sigma policy: {policy_path}")
+    policy = pd.read_csv(policy_path)
+    pairs = select_ears_style_pairs(config)
+    mode = config.sigma_intelligibility.candidate_mode
+    if mode == "coarse_to_fine":
+        coarse_map = _coarse_candidate_map(policy, config)
+        coarse_rows, coarse_calls = _evaluate_stage(
+            config,
+            run_dir,
+            pairs,
+            coarse_map,
+            metric,
+            "MBSTOI coarse",
+            config.sigma_intelligibility.head_angle_step_deg,
+        )
+        coarse_trials = pd.DataFrame(coarse_rows)
+        coarse_ranking, _ = summarize_sigma_intelligibility(
+            coarse_trials,
+            policy,
+            config.sigma_intelligibility.practical_equivalence_margin,
+            config.sigma_intelligibility.bootstrap_samples,
+            config.sigma_intelligibility.bootstrap_seed,
+        )
+        candidate_map = _refined_candidate_map(coarse_map, coarse_ranking, config)
+        missing_map = {
+            separation: tuple(sorted(set(sigmas) - set(coarse_map[separation])))
+            for separation, sigmas in candidate_map.items()
+        }
+        refined_rows, refined_calls = _evaluate_stage(
+            config,
+            run_dir,
+            pairs,
+            missing_map,
+            metric,
+            "MBSTOI refine",
+            config.sigma_intelligibility.head_angle_step_deg,
+        )
+        rows = coarse_rows + refined_rows
+        estimated_metric_calls = coarse_calls + refined_calls
+    else:
+        candidate_map = {
+            float(separation): tuple(_candidate_sigmas(policy, separation, config))
+            for separation in config.spatial_envelope.source_separations_deg
+        }
+        rows, estimated_metric_calls = _evaluate_stage(
+            config,
+            run_dir,
+            pairs,
+            candidate_map,
+            metric,
+            "MBSTOI",
+            config.sigma_intelligibility.head_angle_step_deg,
+        )
+
+    if not rows:
+        raise RuntimeError("MBSTOI evaluation produced no rows")
+
+    metrics_dir = run_dir / "metrics"
+    metrics_dir.mkdir(parents=True, exist_ok=True)
+    trials_path = metrics_dir / "sigma_intelligibility_trials.csv"
+    pair_scores_path = metrics_dir / "sigma_intelligibility_pair_scores.csv"
+    ranking_path = metrics_dir / "sigma_intelligibility_ranking.csv"
+    trials = pd.DataFrame(rows).sort_values(
+        [
+            "hrir_configuration",
+            "pair_id",
+            "source_separation_deg",
+            "sigma_deg",
+            "head_yaw_deg",
+            "interferer_side",
+        ]
+    )
+    ranking, pair_scores = summarize_sigma_intelligibility(
+        trials,
+        policy,
+        config.sigma_intelligibility.practical_equivalence_margin,
+        config.sigma_intelligibility.bootstrap_samples,
+        config.sigma_intelligibility.bootstrap_seed,
+    )
+    convergence_summary: dict[str, object] | None = None
+    if (
+        mode == "coarse_to_fine"
+        and config.sigma_intelligibility.convergence_enabled
+    ):
+        convergence_separation = (
+            config.sigma_intelligibility.convergence_separation_deg
+        )
+        convergence_pairs = _select_convergence_pairs(
+            pairs, config.sigma_intelligibility.convergence_pair_count
+        )
+        exhaustive_map = {
+            convergence_separation: tuple(
+                config.spatial_envelope.sigma_values_deg
+            )
+        }
+        exhaustive_rows, convergence_calls = _evaluate_stage(
+            config,
+            run_dir,
+            convergence_pairs,
+            exhaustive_map,
+            metric,
+            "MBSTOI convergence",
+            config.sigma_intelligibility.convergence_head_angle_step_deg,
+        )
+        estimated_metric_calls += convergence_calls
+        exhaustive_trials = pd.DataFrame(exhaustive_rows)
+        exhaustive_ranking, _ = summarize_sigma_intelligibility(
+            exhaustive_trials,
+            policy,
+            config.sigma_intelligibility.practical_equivalence_margin,
+            config.sigma_intelligibility.bootstrap_samples,
+            config.sigma_intelligibility.bootstrap_seed,
+        )
+        convergence_pair_ids = {pair.pair_id for pair in convergence_pairs}
+        adaptive_trials = trials.loc[
+            trials["pair_id"].isin(convergence_pair_ids)
+            & np.isclose(
+                trials["source_separation_deg"], convergence_separation
+            )
+        ]
+        adaptive_ranking, _ = summarize_sigma_intelligibility(
+            adaptive_trials,
+            policy,
+            config.sigma_intelligibility.practical_equivalence_margin,
+            config.sigma_intelligibility.bootstrap_samples,
+            config.sigma_intelligibility.bootstrap_seed,
+        )
+        exhaustive_best = exhaustive_ranking.loc[
+            exhaustive_ranking["intelligibility_rank"] == 1
+        ].iloc[0]
+        adaptive_best = adaptive_ranking.loc[
+            adaptive_ranking["intelligibility_rank"] == 1
+        ].iloc[0]
+        exhaustive_at_adaptive = exhaustive_ranking.loc[
+            np.isclose(exhaustive_ranking["sigma_deg"], adaptive_best.sigma_deg)
+        ].iloc[0]
+        convergence_loss = float(
+            exhaustive_best.mean_mbstoi - exhaustive_at_adaptive.mean_mbstoi
+        )
+        tolerance = config.sigma_intelligibility.convergence_mbstoi_tolerance
+        convergence_summary = {
+            "source_separation_deg": convergence_separation,
+            "pair_ids": sorted(convergence_pair_ids),
+            "adaptive_head_angle_step_deg": config.sigma_intelligibility.head_angle_step_deg,
+            "exhaustive_head_angle_step_deg": config.sigma_intelligibility.convergence_head_angle_step_deg,
+            "adaptive_best_sigma_deg": float(adaptive_best.sigma_deg),
+            "exhaustive_best_sigma_deg": float(exhaustive_best.sigma_deg),
+            "sigma_difference_deg": float(
+                abs(adaptive_best.sigma_deg - exhaustive_best.sigma_deg)
+            ),
+            "exhaustive_best_mean_mbstoi": float(exhaustive_best.mean_mbstoi),
+            "exhaustive_mean_mbstoi_at_adaptive_sigma": float(
+                exhaustive_at_adaptive.mean_mbstoi
+            ),
+            "mbstoi_loss_from_adaptive_search": convergence_loss,
+            "mbstoi_tolerance": tolerance,
+            "passed": convergence_loss <= tolerance,
+        }
+        exhaustive_trials.to_csv(
+            metrics_dir / "sigma_intelligibility_convergence_trials.csv",
+            index=False,
+        )
+        pd.DataFrame([convergence_summary]).to_csv(
+            metrics_dir / "sigma_intelligibility_convergence.csv",
+            index=False,
+        )
+        if not convergence_summary["passed"]:
+            LOGGER.warning(
+                "coarse-to-fine convergence failed: MBSTOI loss %.6f exceeds %.6f",
+                convergence_loss,
+                tolerance,
+            )
+    trials.to_csv(trials_path, index=False)
+    pair_scores.to_csv(pair_scores_path, index=False)
+    ranking.to_csv(ranking_path, index=False)
+
+    winners = ranking.loc[ranking["intelligibility_rank"] == 1]
+    geometric = ranking.loc[ranking["geometric_policy"]]
+    summary = {
+        "scope": "model-based validation; not a human perceptual experiment",
+        "metric": "MBSTOI without a hearing-loss model",
+        "speech_styles": list(config.sigma_intelligibility.speech_styles),
+        "pairs_per_style": config.sigma_intelligibility.pairs_per_style,
+        "pair_level_analysis_unit_count": len(pairs),
+        "candidate_mode": config.sigma_intelligibility.candidate_mode,
+        "coarse_sigma_step_deg": config.sigma_intelligibility.coarse_sigma_step_deg,
+        "refinement_radius_deg": config.sigma_intelligibility.refinement_radius_deg,
+        "sigma_grid_deg": list(config.spatial_envelope.sigma_values_deg),
+        "head_angle_step_deg": config.sigma_intelligibility.head_angle_step_deg,
+        "estimated_metric_calls": estimated_metric_calls,
+        "angular_aggregation": "trapezoidal mean over [-separation/2, +separation/2]",
+        "uncertainty_unit": "pair_id",
+        "bootstrap_samples": config.sigma_intelligibility.bootstrap_samples,
+        "practical_equivalence_margin": config.sigma_intelligibility.practical_equivalence_margin,
+        "checkpoint_directory": str(
+            run_dir / "checkpoints" / "sigma_intelligibility"
+        ),
+        "convergence": convergence_summary,
+        "winners": winners.to_dict(orient="records"),
+        "geometric_policy": geometric.to_dict(orient="records"),
+    }
+    (run_dir / "sigma_intelligibility_summary.json").write_text(
+        json.dumps(summary, indent=2, sort_keys=True), encoding="utf-8"
+    )
+    report = [
+        "# Experiment I: Binaural Intelligibility Validation",
+        "",
+        f"This validation uses {config.sigma_intelligibility.pairs_per_style} distinct-speaker sentence pairs from each",
+        "configured EARS speech-production style. MBSTOI is evaluated against the",
+        "clean binaural target image under perfect, zero-delay source estimates.",
+        "Scores are integrated over head angle before aggregation by pair. It predicts",
+        "intelligibility and is not a listening test.",
+        "",
+        "| Separation (deg) | Geometric sigma (deg) | MBSTOI-best sigma (deg) | Geometric-policy MBSTOI, mean [95% CI] | Loss from best | Practically equivalent |",
+        "|---:|---:|---:|---:|---:|:---:|",
+    ]
+    for separation in sorted(ranking["source_separation_deg"].unique()):
+        best_row = winners.loc[
+            np.isclose(winners["source_separation_deg"], separation)
+        ].iloc[0]
+        policy_row = geometric.loc[
+            np.isclose(geometric["source_separation_deg"], separation)
+        ].iloc[0]
+        report.append(
+            f"| {separation:g} | {policy_row.sigma_deg:g} | {best_row.sigma_deg:g} | "
+            f"{policy_row.mean_mbstoi:.4f} "
+            f"[{policy_row.ci95_low_mbstoi:.4f}, {policy_row.ci95_high_mbstoi:.4f}] | "
+            f"{policy_row.mbstoi_loss_vs_best:.4f} | "
+            f"{'yes' if policy_row.practically_equivalent_to_best else 'no'} |"
+        )
+    if convergence_summary is not None:
+        report.extend(
+            [
+                "",
+                "## Coarse-to-Fine Convergence Audit",
+                "",
+                "| Separation (deg) | Adaptive sigma (deg) | Exhaustive sigma (deg) | MBSTOI loss | Tolerance | Passed |",
+                "|---:|---:|---:|---:|---:|:---:|",
+                f"| {convergence_summary['source_separation_deg']:g} | "
+                f"{convergence_summary['adaptive_best_sigma_deg']:g} | "
+                f"{convergence_summary['exhaustive_best_sigma_deg']:g} | "
+                f"{convergence_summary['mbstoi_loss_from_adaptive_search']:.4f} | "
+                f"{convergence_summary['mbstoi_tolerance']:.4f} | "
+                f"{'yes' if convergence_summary['passed'] else 'no'} |",
+            ]
+        )
+    (run_dir / "sigma_intelligibility_results.md").write_text(
+        "\n".join(report) + "\n", encoding="utf-8"
+    )
+    return trials_path, pair_scores_path, ranking_path
