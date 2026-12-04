@@ -16,6 +16,12 @@ from aar_benchmark.sigma_intelligibility import (
     summarize_sigma_intelligibility,
 )
 from aar_benchmark.models import SpeechItem
+from aar_benchmark.sigma_experiment import (
+    ANALYTICAL_SIGMA_RATIO,
+    analytical_angular_mean_delta_tir_db,
+    analytical_optimal_sigma_deg,
+)
+from aar_benchmark.spatial import unique_mirrored_sides
 
 
 def test_style_selection_uses_requested_disjoint_speaker_pairs_per_class(
@@ -55,6 +61,41 @@ def test_style_selection_uses_requested_disjoint_speaker_pairs_per_class(
         assert len(speakers) == 6
 
 
+def test_style_selection_can_exclude_validation_speakers(tmp_path: Path) -> None:
+    for speaker in ("p001", "p002", "p003", "p004", "p005", "p006", "p007", "p008"):
+        directory = tmp_path / speaker
+        directory.mkdir()
+        (directory / "sentences_01_regular.wav").touch()
+    config = SimpleNamespace(
+        ears_root=tmp_path,
+        seed=2026,
+        sigma_intelligibility=SimpleNamespace(
+            speech_styles=("regular",),
+            pairs_per_style=2,
+        ),
+    )
+    validation = select_ears_style_pairs(config)
+    excluded = {
+        speaker
+        for pair in validation
+        for speaker in (pair.target.speaker_id, pair.interferer.speaker_id)
+    }
+    test_pairs = select_ears_style_pairs(
+        config,
+        excluded_speakers=excluded,
+        selection_namespace="system-test",
+        split="test",
+    )
+
+    assert all(pair.target.split == "test" for pair in test_pairs)
+    assert all(pair.interferer.split == "test" for pair in test_pairs)
+    assert not excluded.intersection(
+        speaker
+        for pair in test_pairs
+        for speaker in (pair.target.speaker_id, pair.interferer.speaker_id)
+    )
+
+
 def test_head_angle_grid_uses_two_degree_spacing_and_keeps_boundaries() -> None:
     grid = _head_angle_grid(30.0, 2.0)
 
@@ -62,6 +103,26 @@ def test_head_angle_grid_uses_two_degree_spacing_and_keeps_boundaries() -> None:
     assert grid[-1] == 15.0
     assert 0.0 in grid
     assert np.all(np.diff(grid) <= 2.0)
+
+
+def test_analytical_sigma_ratio_is_the_controller_maximum() -> None:
+    candidates = np.array(
+        [ANALYTICAL_SIGMA_RATIO - 0.01, ANALYTICAL_SIGMA_RATIO, ANALYTICAL_SIGMA_RATIO + 0.01]
+    )
+    scores = analytical_angular_mean_delta_tir_db(candidates)
+
+    assert np.argmax(scores) == 1
+    assert np.isclose(scores[1], 6.849504161975713)
+
+
+def test_mirrored_rear_interferer_is_not_duplicated() -> None:
+    assert unique_mirrored_sides(170.0, (-1, 1)) == (-1, 1)
+    assert unique_mirrored_sides(180.0, (-1, 1)) == (-1,)
+
+
+def test_circular_policy_bends_beyond_120_degrees() -> None:
+    assert np.isclose(analytical_optimal_sigma_deg(120.0) / 120.0, 0.3998203)
+    assert np.isclose(analytical_optimal_sigma_deg(180.0), 59.4101, atol=1e-3)
 
 
 def test_coarse_grid_keeps_endpoints_fixed_and_geometric_candidates() -> None:

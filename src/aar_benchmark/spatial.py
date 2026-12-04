@@ -12,6 +12,21 @@ def wrap_degrees(angle: float | np.ndarray) -> float | np.ndarray:
     return (np.asarray(angle) + 180.0) % 360.0 - 180.0
 
 
+def unique_mirrored_sides(
+    separation_deg: float,
+    sides: tuple[int, ...],
+) -> tuple[int, ...]:
+    """Remove mirrored placements that are the same circular direction."""
+    selected: list[int] = []
+    azimuths: list[float] = []
+    for side in sides:
+        azimuth = float(wrap_degrees(side * separation_deg))
+        if not any(np.isclose(azimuth, existing) for existing in azimuths):
+            selected.append(side)
+            azimuths.append(azimuth)
+    return tuple(selected)
+
+
 def _dataset(handle: h5py.File, *names: str) -> h5py.Dataset:
     for name in names:
         if name in handle:

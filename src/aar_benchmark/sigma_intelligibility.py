@@ -21,7 +21,7 @@ from .attention import gaussian_attention_gain
 from .datasets import load_speech_segment
 from .metrics import mbstoi_score
 from .models import BenchmarkConfig, HrirConfiguration, SpeechItem
-from .spatial import HrirDatabase, render_binaural, wrap_degrees
+from .spatial import HrirDatabase, render_binaural, unique_mirrored_sides, wrap_degrees
 
 
 LOGGER = logging.getLogger("aar_benchmark.sigma_intelligibility")
@@ -87,10 +87,19 @@ def _sentence_identity(path: Path, style: str) -> str:
     return path.stem[: -len(suffix)] if path.stem.endswith(suffix) else path.stem
 
 
-def select_ears_style_pairs(config: BenchmarkConfig) -> list[StylePair]:
+def select_ears_style_pairs(
+    config: BenchmarkConfig,
+    speech_styles: tuple[str, ...] | None = None,
+    pairs_per_style: int | None = None,
+    excluded_speakers: set[str] | None = None,
+    selection_namespace: str = "sigma-validation",
+    split: str = "validation",
+) -> list[StylePair]:
     """Select deterministic, speaker-disjoint sentence pairs within each style."""
+    selected_styles = speech_styles or config.sigma_intelligibility.speech_styles
+    selected_pairs = pairs_per_style or config.sigma_intelligibility.pairs_per_style
     by_style_and_speaker: dict[str, dict[str, list[Path]]] = {
-        style: {} for style in config.sigma_intelligibility.speech_styles
+        style: {} for style in selected_styles
     }
     for path in sorted(config.ears_root.rglob("sentences_*.wav")):
         if len(path.relative_to(config.ears_root).parts) < 2:
@@ -102,28 +111,36 @@ def select_ears_style_pairs(config: BenchmarkConfig) -> list[StylePair]:
                 break
 
     pairs: list[StylePair] = []
-    for style in config.sigma_intelligibility.speech_styles:
+    for style in selected_styles:
         grouped = by_style_and_speaker[style]
         speakers = _stable_order(
-            [Path(speaker) for speaker in grouped], config.seed, f"{style}:speakers"
+            [
+                Path(speaker)
+                for speaker in grouped
+                if speaker not in (excluded_speakers or set())
+            ],
+            config.seed,
+            f"{selection_namespace}:{style}:speakers",
         )
-        required_speakers = 2 * config.sigma_intelligibility.pairs_per_style
+        required_speakers = 2 * selected_pairs
         if len(speakers) < required_speakers:
             raise ValueError(
                 f"EARS subset needs {required_speakers} speakers with sentence material "
                 f"for style {style}; found {len(speakers)}"
             )
-        for pair_index in range(config.sigma_intelligibility.pairs_per_style):
+        for pair_index in range(selected_pairs):
             target_speaker = speakers[2 * pair_index].name
             interferer_speaker = speakers[2 * pair_index + 1].name
             target_path = _stable_order(
-                grouped[target_speaker], config.seed, f"{style}:{pair_index}:target"
+                grouped[target_speaker],
+                config.seed,
+                f"{selection_namespace}:{style}:{pair_index}:target",
             )[0]
             target_identity = _sentence_identity(target_path, style)
             interferer_candidates = _stable_order(
                 grouped[interferer_speaker],
                 config.seed,
-                f"{style}:{pair_index}:interferer",
+                f"{selection_namespace}:{style}:{pair_index}:interferer",
             )
             interferer_path = next(
                 (
@@ -133,7 +150,8 @@ def select_ears_style_pairs(config: BenchmarkConfig) -> list[StylePair]:
                 ),
                 interferer_candidates[0],
             )
-            pair_id = f"{style}_{pair_index + 1:02d}"
+            prefix = "" if selection_namespace == "sigma-validation" else f"{selection_namespace}_"
+            pair_id = f"{prefix}{style}_{pair_index + 1:02d}"
             pairs.append(
                 StylePair(
                     pair_id=pair_id,
@@ -141,13 +159,13 @@ def select_ears_style_pairs(config: BenchmarkConfig) -> list[StylePair]:
                     target=SpeechItem(
                         item_id=f"{pair_id}_{target_speaker}_target",
                         speaker_id=target_speaker,
-                        split="validation",
+                        split=split,
                         path=target_path,
                     ),
                     interferer=SpeechItem(
                         item_id=f"{pair_id}_{interferer_speaker}_interferer",
                         speaker_id=interferer_speaker,
-                        split="validation",
+                        split=split,
                         path=interferer_path,
                     ),
                 )
@@ -370,7 +388,10 @@ def _evaluate_pair(
             separation_deg, angle_step
         )
         for head_yaw_deg in head_angles:
-            for interferer_side in config.sigma_intelligibility.interferer_sides:
+            for interferer_side in unique_mirrored_sides(
+                separation_deg,
+                config.sigma_intelligibility.interferer_sides,
+            ):
                 target_azimuth_deg = 0.0
                 interferer_azimuth_deg = interferer_side * separation_deg
                 target_relative_deg = float(
@@ -619,9 +640,10 @@ def _evaluate_stage(
         for hrir_config in config.spatial_envelope.hrir_configurations
         for pair in pairs
     ]
-    side_count = len(config.sigma_intelligibility.interferer_sides)
-    calls_per_task = side_count * sum(
-        len(_head_angle_grid(separation, head_angle_step_deg)) * (len(sigmas) + 1)
+    calls_per_task = sum(
+        len(unique_mirrored_sides(separation, config.sigma_intelligibility.interferer_sides))
+        * len(_head_angle_grid(separation, head_angle_step_deg))
+        * (len(sigmas) + 1)
         for separation, sigmas in candidate_map.items()
     )
     estimated_calls = len(tasks) * calls_per_task

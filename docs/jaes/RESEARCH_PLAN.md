@@ -122,23 +122,52 @@ separation. Head error is evaluated from minus half to plus half the
 separation, the common region in which the intended source remains the nearest
 source for both mirrored scenes.
 
-For every sigma and separation, the primary score is the angular mean of the
-balanced controller `delta_tir_db`, calculated by trapezoidal integration and
-normalization by interval width. This formulation tests the hypothesized
-tradeoff directly: narrow widths provide strong local selectivity but poor
-angular usability, while broad widths reinforce more of the unintended
-source. The aligned value, interval minimum and target gain at the boundary
-remain separate diagnostics.
+Let `Delta` denote source separation, `x` head error, and `B` the maximum gain
+in dB. With the target at zero and mirrored interferers at plus and minus
+`Delta`, the balanced controller benefit is
 
-The winning sigma is selected independently for each separation. The
-`sigma <= separation/2` relationship is treated as a hypothesis and plotted as
-a reference boundary, not imposed as a selection constraint. This geometric
-policy is then checked with rendered speech before it is frozen for real-
-separator test data.
+```text
+D(x) = B exp[-x^2/(2 sigma^2)]
+       - B/2 {exp[-(x-Delta)^2/(2 sigma^2)]
+              + exp[-(x+Delta)^2/(2 sigma^2)]}.
+```
+
+Its angular mean over the common target-nearest region is
+
+```text
+J(sigma, Delta) = (1/Delta) integral[-Delta/2, Delta/2] D(x) dx.
+```
+
+For separations no greater than 120 degrees, writing `u=x/Delta` and
+`r=sigma/Delta` removes absolute separation and gives
+
+```text
+J(r)/B = r sqrt(pi/2) [3 erf(1/(2 sqrt(2) r))
+                       - erf(3/(2 sqrt(2) r))].
+```
+
+The maximum is at `r=0.399820...`, yielding `sigma=0.4 Delta`; for `B=10 dB`,
+the maximum angular-mean controller benefit is 6.8495 dB. Above 120 degrees,
+part of the interferer-distance interval crosses the circular discontinuity.
+If `F(a,b;sigma)` denotes the Gaussian integral from `a` to `b`, the wrapped
+objective becomes
+
+```text
+J = (B/Delta) {F(-Delta/2, Delta/2; sigma)
+               - F(360-3 Delta/2, 180; sigma)
+               - F(Delta/2, 180; sigma)},       Delta > 120 degrees.
+```
+
+Each `F` has the usual error-function antiderivative. Numerical maximization of
+this exact one-dimensional expression decreases the optimum ratio from 0.399
+at 130 degrees to 0.330 at 180 degrees. This result is conditional on the
+Gaussian dB-domain gain, mirrored interferer average and chosen angular
+interval. Experiment I validates this circular analytical policy with rendered
+speech instead of estimating an unrelated optimum for every separation.
 
 The validation uses three speaker-disjoint sentence pairs from each of the
 seven lexical EARS production styles: regular, loud, whisper, slow, fast, low
-pitch and high pitch. The geometric stage evaluates sigma from 2 to 60 degrees
+pitch and high pitch. The controller stage evaluates sigma from 2 to 90 degrees
 in 2-degree steps. MBSTOI uses a coarse-to-fine search: a 4-degree sigma grid
 followed by 2-degree refinement within 4 degrees of the coarse winner. The
 interferer is evaluated on both sides and head orientation spans minus
@@ -184,40 +213,71 @@ left/right, better-ear and worse-ear values. Real-separator comparisons add
 the effects of spatially dependent separation errors.
 
 The executable pilot uses scene centers from -60 to +60 degrees in 10-degree
-steps; separations of 10, 20, 30, 40, 60, 90 and 120 degrees; and sigma values
-from 2 to 60 degrees in 2-degree steps. The two-degree sigma grid matches the
-azimuth resolution of the primary MMHR-HRIR corpus and is retained in the
-definitive policy analysis.
+steps; separations from 10 to 180 degrees in 10-degree steps; and sigma values
+from 2 to 90 degrees in 2-degree steps. The two-degree sigma grid matches the
+azimuth resolution of the primary MMHR-HRIR corpus. At 180 degrees, plus and
+minus 180 degrees are the same circular rear direction and are evaluated once.
 
 Sigma selection is evaluated in two stages:
 
-1. Use the controller-level angular score to propose `sigma*(separation)`.
-2. Check that proposal against MBSTOI on validation speech and freeze the
-   resulting policy.
+1. Derive the controller policy analytically by maximizing normalized
+   angular-mean delta TIR.
+2. Check the circular analytical policy against MBSTOI on validation speech
+   and freeze it.
 3. Evaluate the frozen policy on held-out speech, HATS, microphone
    configurations and real separators.
 
 A simple linear or piecewise policy is preferred over an unconstrained lookup
 if its validation performance is comparable.
 
-## Delay And Leakage Surface
+## Control-Path Delay And Separator-SDR Surface
 
-Delay and leakage are crossed rather than tested as isolated examples. The
-pilot uses delays from 0 to 50 ms in 5 ms steps. Leakage spans
-ideal separation and finite separator SDR values from 40 to 0 dB, with 2.5 or
-5 dB spacing. The complete surface is evaluated against `ORACLE0`; no single
-10 dB leakage setting represents separator behavior.
+The paper-facing temporal analysis delays only the head orientation used to
+calculate attention gains. Source estimates remain perfectly separated and
+time aligned. Actual head yaw drives the time-varying HRIR rendering, whereas
+the controller uses `theta(t - control_delay)`. This isolates the control path
+from source-estimate latency and tests the earlier SOBRAC conclusion using
+predicted binaural intelligibility instead of projected TIR.
 
-The controlled surface answers how the architecture degrades under known
-impairments. Real separators are then located relative to that surface using
-their measured delay, leakage, target retention and final AAR output.
+Control delay is crossed with source separation and nominal angular velocity.
+Sigma follows the frozen circular analytical policy, including its correction
+above 120 degrees. The primary outcome is MBSTOI loss
+relative to otherwise identical instantaneous control. Component-energy TIR
+is retained as a mechanistic secondary measure.
 
-The primary delay/leakage outcome is MBSTOI loss relative to `ORACLE0`. The
-clean binaural target is the common reference for both scores; `ORACLE0` is not
-used as a clean-speech reference. Projected TIR is retained only as a waveform
-diagnostic because a delayed source image cannot be represented by a scalar
-projection onto its undelayed reference. Component-energy TIR remains the
-preferred selectivity measure for zero-delay leakage analysis.
+Separator quality is evaluated independently with both delays fixed at zero.
+Symmetric cross-source leakage spans ideal separation and finite separator SDR
+values from 40 to 0 dB. For every source separation, the target is head aligned
+and sigma follows the frozen circular analytical policy. MBSTOI loss relative to ideal
+separation quantifies distance from the oracle, while MBSTOI gain over the
+unprocessed scene establishes whether enhancement remains useful.
+
+This surface uses three pairs from each of the seven EARS production styles.
+The local pilot reuses the 21 sigma-validation pairs because its reduced EARS
+subset has no second speaker-disjoint sample spanning every style. The full
+campaign uses `speaker_disjoint` selection. A coarse pass evaluates ideal
+separation and a sparse finite-SDR grid. Independently for each source
+separation, the resumable fine pass identifies the adjacent coarse points with
+the largest mean MBSTOI-loss slope and evaluates only the configured SDR values
+inside that interval. Both passes contribute to the same pair-level table and
+preserve identical geometry, signals and HATS conditions.
+
+The currently downloaded subset provides six speakers and 12 speaker dyads
+across those 21 style-conditioned recordings. It is therefore a repeated-
+measures implementation pilot. Paper-facing uncertainty and separator
+conclusions use the full speaker-disjoint campaign rather than interpreting
+the local recordings as 21 independent speakers.
+
+Interferer sides are averaged within speech pair before deterministic bootstrap
+over `pair_id` in the speaker-disjoint campaign. HATS and microphone
+configurations are never treated as statistical repetitions and are reported
+separately. Real separators are later placed against the controlled SDR surface
+using their measured leakage, target retention and final AAR output.
+
+The old source-estimate-delay grid remains an implementation diagnostic. It is
+not one of the two primary paper-facing requirement analyses because delayed
+reinforcement introduces direct-plus-delayed comb filtering as a separate
+mechanism.
 
 Specifically, the projected metric fits
 `y = c_A x_A + c_B x_B + r` using undelayed binaural references and computes
@@ -233,11 +293,9 @@ copy can thus cause real comb filtering and envelope distortion. MBSTOI is used
 to quantify the resulting predicted binaural-intelligibility loss without
 discarding delayed target energy solely because of waveform misalignment.
 
-At zero delay, every leakage value is also evaluated over the complete spatial
-factorial design. This produces a position-by-separation leakage envelope
-rather than extrapolating spatial behavior from a single 10 dB setting. The
-generated `spatial_scene_manifest.csv` is the common geometry/HATS definition
-for later real-separator runs.
+The main presentation consists of three control-delay heatmaps, one per
+angular velocity, and a separator-SDR figure combining a
+separation-by-SDR loss heatmap with benefit-over-unprocessed curves.
 
 ## Metrics
 

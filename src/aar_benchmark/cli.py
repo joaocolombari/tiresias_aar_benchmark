@@ -3,8 +3,10 @@ from __future__ import annotations
 import argparse
 import json
 import logging
+from dataclasses import replace
 from pathlib import Path
 
+from .campaign import parse_separator_spec, run_campaign
 from .config import ConfigError, load_config
 from .downloads import download_datasets, offer_download
 from .pipeline import (
@@ -17,6 +19,7 @@ from .pipeline import (
     run_separator_pipeline,
 )
 from .sigma_intelligibility import run_sigma_intelligibility
+from .system_requirements import run_system_requirements
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -87,6 +90,64 @@ def _parser() -> argparse.ArgumentParser:
     intelligibility.add_argument("--config", required=True, type=Path)
     intelligibility.add_argument("--run-dir", required=True, type=Path)
 
+    requirements = subcommands.add_parser(
+        "system-requirements",
+        help="evaluate control-path delay and separator-SDR requirements with MBSTOI",
+    )
+    requirements.add_argument("--config", required=True, type=Path)
+    requirements.add_argument("--run-dir", required=True, type=Path)
+    requirements.add_argument(
+        "--stage",
+        choices=("coarse", "fine", "all"),
+        default="all",
+        help="run the coarse SDR grid, complete the fine grid, or do both",
+    )
+    requirements.add_argument(
+        "--workers",
+        type=int,
+        help="override system-requirements workers; 0 selects up to eight automatically",
+    )
+    requirements.add_argument("--log-file", type=Path)
+
+    campaign = subcommands.add_parser(
+        "campaign",
+        help="run or resume the complete Phase A and Phase B campaign",
+    )
+    campaign.add_argument("--config", required=True, type=Path)
+    campaign.add_argument("--run-id", required=True)
+    campaign.add_argument(
+        "--data",
+        choices=("none", "smoke", "full"),
+        default="none",
+        help="download missing campaign data before running",
+    )
+    campaign.add_argument(
+        "--separator",
+        action="append",
+        default=[],
+        metavar="NAME=ESTIMATES_DIR",
+        help="add one Phase B separator result directory; may be repeated",
+    )
+    campaign.add_argument(
+        "--workers",
+        type=int,
+        default=0,
+        help="worker count for MBSTOI analyses; 0 selects up to eight automatically",
+    )
+    campaign.add_argument(
+        "--restart",
+        action="store_true",
+        help="delete and rebuild the configured run directory",
+    )
+    campaign.add_argument("--overwrite-separators", action="store_true")
+    campaign.add_argument(
+        "--formats",
+        nargs="+",
+        default=["png", "pdf"],
+        choices=["png", "pdf", "svg"],
+    )
+    campaign.add_argument("--log-file", type=Path)
+
     for scope in ("smoke", "full"):
         download = subcommands.add_parser(
             f"data-download-{scope}",
@@ -104,6 +165,12 @@ def main(argv: list[str] | None = None) -> None:
         level=logging.DEBUG if args.verbose else logging.INFO,
         format="%(asctime)s %(levelname)s %(message)s",
     )
+    if getattr(args, "log_file", None) is not None:
+        log_path = args.log_file.resolve()
+        log_path.parent.mkdir(parents=True, exist_ok=True)
+        handler = logging.FileHandler(log_path, encoding="utf-8")
+        handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(message)s"))
+        logging.getLogger().addHandler(handler)
     try:
         if args.command == "doctor":
             config = load_config(args.config)
@@ -158,6 +225,45 @@ def main(argv: list[str] | None = None) -> None:
                 load_config(args.config), args.run_dir.resolve()
             )
             print(json.dumps([str(path) for path in result or ()], indent=2))
+        elif args.command == "system-requirements":
+            config = load_config(args.config)
+            if args.workers is not None:
+                if args.workers < 0:
+                    raise ValueError("workers cannot be negative")
+                config = replace(
+                    config,
+                    system_requirements=replace(
+                        config.system_requirements, workers=args.workers
+                    ),
+                )
+            result = run_system_requirements(
+                config, args.run_dir.resolve(), stage=args.stage
+            )
+            print(json.dumps([str(path) for path in result], indent=2))
+        elif args.command == "campaign":
+            if args.workers < 0:
+                raise ValueError("workers cannot be negative")
+            config = load_config(args.config)
+            config = replace(
+                config,
+                sigma_intelligibility=replace(
+                    config.sigma_intelligibility, workers=args.workers
+                ),
+                system_requirements=replace(
+                    config.system_requirements, workers=args.workers
+                ),
+            )
+            separators = tuple(parse_separator_spec(value) for value in args.separator)
+            path = run_campaign(
+                config,
+                args.run_id,
+                data_scope=args.data,
+                separators=separators,
+                restart=args.restart,
+                overwrite_separators=args.overwrite_separators,
+                figure_formats=tuple(args.formats),
+            )
+            print(path)
         elif args.command == "run-separator":
             path = run_separator_pipeline(
                 load_config(args.config),

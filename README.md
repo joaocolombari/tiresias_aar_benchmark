@@ -52,6 +52,64 @@ On Windows, create the environment with `py -3.11 -m venv .venv` and activate
 it with `.venv\Scripts\Activate.ps1`. All benchmark commands below are otherwise
 the same on macOS, Linux and Windows.
 
+For a Windows analysis server, install the runtime without the test-only tools:
+
+```powershell
+py -3.11 -m venv .venv
+.\.venv\Scripts\Activate.ps1
+python -m pip install --upgrade pip
+python -m pip install -r requirements-server.txt
+```
+
+`pyclarity`, installed by `requirements-server.txt`, brings the official
+MBSTOI implementation and its PyTorch dependencies. The first installation can
+therefore take several minutes on Windows. The current analyses use MBSTOI on
+the CPU; a GPU is not required for the oracle campaign.
+
+## Complete Campaign Command
+
+The `campaign` command runs or resumes all currently integrated stages:
+
+1. Phase A scene preparation and controlled oracles;
+2. analytical and rendered-speech sigma validation;
+3. spatial operating-envelope analysis;
+4. resumable control-path and separator-SDR coarse-to-fine analyses;
+5. Phase B evaluation of every supplied real-separator output directory;
+6. figures and consolidated reports.
+
+On the Windows server, a complete pilot including two real separators can be
+started with one PowerShell command:
+
+```powershell
+python -m aar_benchmark campaign `
+  --config configs/pilot.yaml `
+  --run-id jaes_pilot_001 `
+  --data smoke `
+  --workers 8 `
+  --separator STAT=D:\aar_estimates\statistical `
+  --separator NN=D:\aar_estimates\neural `
+  --log-file outputs\logs\jaes_pilot_001.log
+```
+
+Each separator directory must contain one subdirectory per prepared `scene_id`,
+with `estimate_A.wav`, `estimate_B.wav` and `result.json` following the Phase B
+contract described below. Until those estimates are available, omit both
+`--separator` arguments. The command will finish Phase A; rerunning the same
+command later with the separator arguments reuses the prepared scenes and all
+pair/HATS checkpoints, then executes only the missing Phase B evaluations.
+
+`--data smoke` downloads the six-speaker local subset and KEMAR. Replace it
+with `--data full` to download the complete EARS/MMHR bundle, but note that the
+scientific scope is still defined by the selected YAML file. A definitive
+multi-HATS campaign therefore needs its final configuration file rather than
+only changing the download option.
+
+`--workers 0` selects up to eight workers automatically. An explicit value,
+such as `--workers 8`, makes the server allocation reproducible. The console
+shows MBSTOI progress, while `--log-file` preserves stage starts, completed
+checkpoints and failures. Repeating the command is resumable. `--restart` is
+the only option that deletes and rebuilds the run directory.
+
 The ready-to-run `configs/pilot.yaml` uses the ignored local `datasets/` and
 `outputs/` directories, so no path editing or configuration copy is required
 when commands are run from the repository. The pilot needs only six speakers
@@ -115,17 +173,28 @@ away from an interferer located on one side.
 For every separation and sigma, head error is swept over
 `[-separation/2, +separation/2]`. This is the common angular region in which
 the intended source remains closer than either mirrored interferer. The
-primary score is the trapezoidal area of the balanced `delta_tir_db` curve,
-divided by the angular interval. It is reported as
-`angular_mean_delta_tir_db`.
+balanced controller score has the closed form
+
+```text
+r = sigma / separation
+J(r) / maximum_gain_db = r sqrt(pi/2)
+  * [3 erf(1/(2 sqrt(2) r)) - erf(3/(2 sqrt(2) r))].
+```
+
+For separations through 120 degrees, it is maximized at `r=0.399820...`,
+defining the rounded policy `sigma=0.4 * separation`. Above 120 degrees,
+circular wrapping changes the interferer integral; the implementation uses its
+exact error-function form and obtains a progressively smaller ratio. The
+sampled trapezoidal result is retained as `angular_mean_delta_tir_db` to verify
+both regimes.
 
 This score captures the proposed tradeoff: a narrow sigma has strong on-axis
 selectivity but little tolerance to head error, whereas a broad sigma retains
 target gain over a wider angle but increasingly reinforces the interferer.
 The aligned benefit, boundary target gain and minimum benefit are retained as
-separate diagnostics. The winning sigma is selected independently for each
-source separation, and its relation to half the separation is reported rather
-than assumed.
+separate diagnostics. The first result panel presents this analytical
+objective; the second checks whether the policy retains the MBSTOI benefit of
+the best tested sigma after binaural speech rendering.
 
 The presentation figure uses a physical scene with the target at
 `-separation/2`, the interferer at `+separation/2` and head orientation swept
@@ -146,8 +215,10 @@ pair-level `pair_id` analysis units. Nonverbal, vegetative and melodic recording
 excluded because they do not provide a meaningful speech-intelligibility
 reference.
 
-The inexpensive geometric stage retains every sigma from 2 to 60 degrees in
-2-degree steps. The MBSTOI stage uses a coarse-to-fine search: it first tests a
+The controller stage covers separations from 10 to 180 degrees in 10-degree
+steps and sigma from 2 to 90 degrees in 2-degree steps. At 180 degrees, the two
+mirrored interferer placements coincide and are evaluated once. The MBSTOI
+stage uses a coarse-to-fine search: it first tests a
 4-degree sigma grid, always including the geometric candidate and grid
 endpoints, and then evaluates the missing 2-degree candidates
 within 4 degrees of the coarse winner. Head orientation spans
@@ -225,7 +296,7 @@ HATS and microphone effects appear in input TIR, absolute output TIR,
 ear-specific results and, later, in real-separator performance.
 
 The ready pilot samples scene centers from -60 to +60 degrees in 10-degree
-steps, source separations from 10 to 120 degrees and sigma values from 2 to 60
+steps, source separations from 10 to 180 degrees and sigma values from 2 to 90
 degrees in 2-degree steps. It currently uses KEMAR ear channels so it can run
 after the small download. The full study adds independent
 `hrir_configurations` entries
@@ -287,6 +358,107 @@ grid without deleting scenes, MBSTOI results or checkpoints:
 python -m aar_benchmark oracles-evaluate \
   --config configs/pilot.yaml \
   --run-dir outputs/pilot_001
+```
+
+### System requirements: control path and separator SDR
+
+The paper-facing requirement analysis is run separately from the diagnostic
+source-estimate-delay oracle grid:
+
+```bash
+python -m aar_benchmark system-requirements \
+  --config configs/pilot.yaml \
+  --run-dir outputs/pilot_001 \
+  --stage coarse
+
+python -m aar_benchmark system-requirements \
+  --config configs/pilot.yaml \
+  --run-dir outputs/pilot_001 \
+  --stage fine
+
+python -m aar_benchmark figures \
+  --run-dir outputs/pilot_001 \
+  --formats png pdf \
+  --overwrite
+```
+
+The first analysis delays only the orientation used by the Gaussian
+controller. The binaural source images follow the actual head trajectory, the
+source estimates remain perfectly separated and time aligned, and sigma uses
+the frozen circular analytical policy. This equals approximately
+`0.4 * source separation` through 120 degrees and includes the wrapped-angle
+correction above it. A repeated constant-speed triangular sweep
+spans `[-separation/2, +separation/2]`. For each condition,
+
+```text
+control_loss = MBSTOI(clean target, instantaneous-control output)
+             - MBSTOI(clean target, delayed-control output)
+```
+
+is reported together with component-energy TIR loss. Projected waveform TIR
+is not used because time-varying gains cannot be represented exactly by one
+scalar projection coefficient.
+
+The second analysis fixes control delay and source-estimate delay at zero,
+aligns the head with the target, and varies only symmetric cross-source
+leakage. The same sigma policy is frozen before this analysis. It reports both
+
+```text
+separator loss = MBSTOI(clean target, ideal-separator output)
+               - MBSTOI(clean target, finite-SDR output)
+
+system benefit = MBSTOI(clean target, finite-SDR output)
+               - MBSTOI(clean target, unprocessed scene).
+```
+
+Interferers are rendered on both sides and averaged within each `pair_id`
+before uncertainty is estimated across speech pairs. Separate results are
+retained for every HATS/microphone configuration. Pair/HATS checkpoints allow
+the MBSTOI run to resume after interruption.
+
+The checked-in `pilot.yaml` uses the same three distinct-speaker pairs from
+each of the seven EARS speech styles used by sigma validation, for 21 `pair_id`
+analysis units. This `reuse_sigma_validation` mode is necessary for the local
+subset because it has no second speaker-disjoint set spanning every style. A
+full EARS campaign should change `pair_selection_mode` to `speaker_disjoint`.
+The selected files and speaker identities are recorded in
+`metrics/system_requirements_pairs.csv`.
+
+In the currently downloaded subset, these 21 style-conditioned pairs contain
+six speakers and 12 distinct speaker dyads. They are repeated-measures material,
+not 21 independent speaker samples. Reports therefore label this configuration
+as a local pilot; its bootstrap interval is not the definitive population
+uncertainty.
+
+The `coarse` stage evaluates ideal separation and the configured sparse SDR
+grid. It already writes a complete preliminary surface. For each source
+separation, the `fine` stage finds the adjacent coarse points with the largest
+mean MBSTOI-loss slope and evaluates only the configured SDR values inside that
+interval. The selected intervals are recorded in
+`metrics/separator_sdr_refinement.json`. Existing pair/HATS checkpoints are
+loaded rather than recalculated. `--stage all` performs both stages in sequence.
+
+`workers: 0` selects the same automatic policy used by sigma validation: up to
+eight pair/HATS workers, bounded by the available CPUs and pending tasks. A
+positive value fixes the worker count explicitly. The terminal progress bar
+counts MBSTOI evaluations, while completion messages identify the checkpoint
+written by each worker. Each worker loads its own HRIR database, so a smaller
+explicit value may be preferable on a memory-limited machine.
+
+Outputs are:
+
+```text
+metrics/control_path_trials.csv
+metrics/control_path_pair_scores.csv
+metrics/control_path_summary.csv
+metrics/separator_sdr_trials.csv
+metrics/separator_sdr_pair_scores.csv
+metrics/separator_sdr_summary.csv
+metrics/system_requirements_pairs.csv
+figures/control_path_mbstoi_<hats-microphone>.{png,pdf}
+figures/separator_sdr_mbstoi_<hats-microphone>.{png,pdf}
+system_requirements_summary.json
+system_requirements_results.md
 ```
 
 Phase A produces:

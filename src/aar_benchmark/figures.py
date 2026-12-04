@@ -21,8 +21,15 @@ from matplotlib.ticker import ScalarFormatter
 import numpy as np
 import pandas as pd
 import seaborn as sns
+import re
 
 from .pipeline import build_oracle_report, build_report
+from .sigma_experiment import (
+    ANALYTICAL_SIGMA_RATIO,
+    analytical_angular_mean_delta_tir_db,
+    analytical_circular_angular_mean_delta_tir_db,
+    analytical_optimal_sigma_deg,
+)
 
 
 FIGURE_DPI = 200
@@ -188,10 +195,23 @@ def _plot_oracle_heatmap(frame: pd.DataFrame) -> plt.Figure:
 
 def _separator_frames(run_dir: Path) -> pd.DataFrame | None:
     paths = sorted((run_dir / "metrics").glob("separator_*.csv"))
-    paths = [path for path in paths if path.name != "separator_comparison.csv"]
-    if not paths:
+    paths = [
+        path
+        for path in paths
+        if path.name != "separator_comparison.csv"
+        and not path.name.startswith("separator_sdr_")
+    ]
+    frames = [pd.read_csv(path) for path in paths]
+    required = {
+        "separator",
+        "delta_tir_vs_oracle_db",
+        "separator_si_sdr_a_db",
+        "separator_si_sdr_b_db",
+    }
+    frames = [frame for frame in frames if required.issubset(frame.columns)]
+    if not frames:
         return None
-    return pd.concat((pd.read_csv(path) for path in paths), ignore_index=True)
+    return pd.concat(frames, ignore_index=True)
 
 
 def _spatial_frame(run_dir: Path) -> pd.DataFrame:
@@ -362,38 +382,46 @@ def _plot_sigma_intelligibility(
     geometric = ranking.loc[ranking["geometric_policy"]].copy()
     fig, axes = plt.subplots(1, 2, figsize=(10.2, 3.8), constrained_layout=True)
 
+    ratios = np.linspace(0.05, 0.8, 500)
+    palette = sns.color_palette("colorblind", 4)
+    analytical_benefit = analytical_angular_mean_delta_tir_db(ratios)
     axes[0].plot(
-        geometric["source_separation_deg"],
-        geometric["sigma_deg"],
-        marker="o",
-        markersize=8,
-        markerfacecolor="white",
-        markeredgewidth=2.0,
-        color=sns.color_palette("colorblind")[0],
-        label="Geometric policy",
-        zorder=4,
+        ratios,
+        analytical_benefit,
+        color=palette[0],
+        linewidth=2.2,
+        label=r"$10^\circ$--$120^\circ$",
     )
-    axes[0].plot(
-        winners["source_separation_deg"],
-        winners["sigma_deg"],
-        marker="x",
-        markersize=8,
-        markeredgewidth=2.0,
-        color=sns.color_palette("colorblind")[1],
-        label="MBSTOI-best",
-        zorder=5,
-    )
-    axes[0].plot(
-        winners["source_separation_deg"],
-        winners["source_separation_deg"] / 2.0,
+    for color, separation in zip(palette[1:], (140.0, 160.0, 180.0), strict=True):
+        values = analytical_circular_angular_mean_delta_tir_db(
+            ratios * separation, separation
+        )
+        optimum_ratio = analytical_optimal_sigma_deg(separation) / separation
+        axes[0].plot(
+            ratios,
+            values,
+            color=color,
+            linewidth=1.8,
+            label=rf"$\Delta={separation:g}^\circ$",
+        )
+        axes[0].scatter(
+            [optimum_ratio],
+            [analytical_circular_angular_mean_delta_tir_db(optimum_ratio * separation, separation)],
+            color=color,
+            s=30,
+            zorder=5,
+        )
+    axes[0].axvline(
+        ANALYTICAL_SIGMA_RATIO,
         color="0.35",
         linestyle="--",
-        label="Half separation",
+        linewidth=1.0,
     )
-    axes[0].set_title("(a) Policy agreement", loc="left")
-    axes[0].set_xlabel("Source separation (deg)")
-    axes[0].set_ylabel("Sigma (deg)")
-    axes[0].legend()
+    axes[0].set_title("(a) Analytical controller optimum", loc="left")
+    axes[0].set_xlabel(r"Normalized width $\sigma/\Delta$")
+    axes[0].set_ylabel(r"Angular-mean $\Delta$TIR (dB)")
+    axes[0].set_xlim(0.05, 0.8)
+    axes[0].legend(title="Source separation", loc="best")
 
     role_rows: list[pd.DataFrame] = []
     for separation in sorted(ranking["source_separation_deg"].unique()):
@@ -401,7 +429,7 @@ def _plot_sigma_intelligibility(
             np.isclose(pair_scores["source_separation_deg"], separation)
         ]
         role_sigmas = {
-            "Geometric policy": float(
+            "Analytical policy": float(
                 geometric.loc[
                     np.isclose(geometric["source_separation_deg"], separation), "sigma_deg"
                 ].iloc[0]
@@ -436,7 +464,7 @@ def _plot_sigma_intelligibility(
         ]
         .mean()
     )
-    geometric_means = means.loc[means["policy"] == "Geometric policy"]
+    geometric_means = means.loc[means["policy"] == "Analytical policy"]
     mbstoi_means = means.loc[means["policy"] == "MBSTOI-best"]
     axes[1].scatter(
         geometric_means["source_separation_deg"],
@@ -458,7 +486,15 @@ def _plot_sigma_intelligibility(
         zorder=7,
     )
     axes[1].axhline(0.0, color="0.35", linewidth=0.8, linestyle="--")
-    axes[1].set_title("(b) Predicted-intelligibility benefit", loc="left")
+    maximum_validated_separation = float(comparison["source_separation_deg"].max())
+    validation_scope = (
+        ""
+        if np.isclose(maximum_validated_separation, 180.0)
+        else f" (available to {maximum_validated_separation:g} deg)"
+    )
+    axes[1].set_title(
+        f"(b) Predicted-intelligibility benefit{validation_scope}", loc="left"
+    )
     axes[1].set_xlabel("Source separation (deg)")
     axes[1].set_ylabel("MBSTOI gain over unprocessed")
     legend = axes[1].get_legend()
@@ -635,6 +671,150 @@ def _plot_separator_diagnostics(frame: pd.DataFrame) -> plt.Figure:
     return fig
 
 
+def _configuration_slug(label: str) -> str:
+    return re.sub(r"[^a-z0-9]+", "_", label.lower()).strip("_")
+
+
+def _requirement_frames(run_dir: Path) -> tuple[pd.DataFrame, pd.DataFrame] | None:
+    control_path = run_dir / "metrics" / "control_path_pair_scores.csv"
+    leakage_path = run_dir / "metrics" / "separator_sdr_pair_scores.csv"
+    if not control_path.is_file() and not leakage_path.is_file():
+        return None
+    if not control_path.is_file() or not leakage_path.is_file():
+        raise FileNotFoundError(
+            "system-requirements figures need both control and separator-SDR metrics"
+        )
+    return pd.read_csv(control_path), pd.read_csv(leakage_path)
+
+
+def _plot_control_path_mbstoi(frame: pd.DataFrame, label: str) -> plt.Figure:
+    subset = frame.loc[frame["hrir_configuration"] == label].copy()
+    velocities = sorted(subset["angular_velocity_deg_s"].unique())
+    max_abs = max(
+        float(np.abs(subset["mbstoi_loss_vs_ideal_control"]).max()), 1e-6
+    )
+    fig, axes = plt.subplots(
+        1,
+        len(velocities),
+        figsize=(3.6 * len(velocities) + 0.8, 4.2),
+        sharey=True,
+        constrained_layout=True,
+    )
+    axes_array = np.atleast_1d(axes)
+    color_axis = None
+    for axis, velocity in zip(axes_array, velocities, strict=True):
+        grouped = (
+            subset.loc[np.isclose(subset["angular_velocity_deg_s"], velocity)]
+            .groupby(["source_separation_deg", "control_delay_ms"], as_index=False)[
+                "mbstoi_loss_vs_ideal_control"
+            ]
+            .mean()
+        )
+        pivot = grouped.pivot(
+            index="source_separation_deg",
+            columns="control_delay_ms",
+            values="mbstoi_loss_vs_ideal_control",
+        )
+        sns.heatmap(
+            pivot,
+            annot=True,
+            fmt=".3f",
+            cmap="vlag",
+            center=0.0,
+            vmin=-max_abs,
+            vmax=max_abs,
+            linewidths=0.4,
+            linecolor="white",
+            cbar=False,
+            ax=axis,
+        )
+        axis.set_title(f"{velocity:g} deg/s", loc="left")
+        axis.set_xlabel("Control delay (ms)")
+        axis.set_ylabel("Source separation (deg)")
+        axis.grid(False)
+        color_axis = axis
+    if color_axis is not None:
+        scalar = ScalarMappable(norm=Normalize(-max_abs, max_abs), cmap="vlag")
+        fig.colorbar(
+            scalar,
+            ax=axes_array.tolist(),
+            label="Mean MBSTOI difference (instantaneous - delayed)",
+            shrink=0.82,
+        )
+    fig.suptitle(f"Control-path delay tolerance | {label}", fontsize=11)
+    return fig
+
+
+def _plot_separator_sdr_mbstoi(frame: pd.DataFrame, label: str) -> plt.Figure:
+    subset = frame.loc[frame["hrir_configuration"] == label].copy()
+    sdr_values = sorted(
+        subset["separator_sdr_db"].unique(),
+        key=lambda value: (not np.isinf(value), -float(value)),
+    )
+    labels = ["ideal" if np.isinf(value) else f"{value:g}" for value in sdr_values]
+    subset["separator_sdr_label"] = pd.Categorical(
+        subset["separator_sdr_db"].map(
+            lambda value: "ideal" if np.isinf(value) else f"{value:g}"
+        ),
+        categories=labels,
+        ordered=True,
+    )
+    separation_order = sorted(subset["source_separation_deg"].unique())
+    subset["source_separation_label"] = pd.Categorical(
+        subset["source_separation_deg"].map(lambda value: f"{value:g}"),
+        categories=[f"{value:g}" for value in separation_order],
+        ordered=True,
+    )
+    grouped = (
+        subset.groupby(
+            ["source_separation_deg", "separator_sdr_label"],
+            observed=True,
+            as_index=False,
+        )["mbstoi_loss_vs_ideal_separator"]
+        .mean()
+    )
+    pivot = grouped.pivot(
+        index="source_separation_deg",
+        columns="separator_sdr_label",
+        values="mbstoi_loss_vs_ideal_separator",
+    )
+    fig, axes = plt.subplots(1, 2, figsize=(12.2, 4.5), constrained_layout=True)
+    sns.heatmap(
+        pivot,
+        annot=True,
+        fmt=".3f",
+        cmap="rocket_r",
+        linewidths=0.4,
+        linecolor="white",
+        cbar_kws={"label": "Mean MBSTOI loss vs. ideal separator"},
+        ax=axes[0],
+    )
+    axes[0].set_title("(a) Distance from ideal separation", loc="left")
+    axes[0].set_xlabel("Separator SDR (dB)")
+    axes[0].set_ylabel("Source separation (deg)")
+    axes[0].grid(False)
+    sns.lineplot(
+        data=subset,
+        x="separator_sdr_label",
+        y="mbstoi_gain_over_unprocessed",
+        hue="source_separation_label",
+        marker="o",
+        estimator="mean",
+        errorbar=("ci", 95),
+        err_style="band",
+        ax=axes[1],
+        palette="viridis",
+    )
+    axes[1].axhline(0.0, color="0.35", linewidth=0.8, linestyle="--")
+    axes[1].set_title("(b) Benefit over unprocessed scene", loc="left")
+    axes[1].set_xlabel("Separator SDR (dB)")
+    axes[1].set_ylabel("MBSTOI gain over unprocessed")
+    axes[1].tick_params(axis="x", rotation=45)
+    axes[1].legend(title="Separation (deg)", ncol=2)
+    fig.suptitle(f"Separator leakage tolerance | {label}", fontsize=11)
+    return fig
+
+
 def generate_figures(
     run_dir: Path,
     formats: tuple[str, ...] = ("png", "pdf"),
@@ -734,4 +914,31 @@ def generate_figures(
                 overwrite,
             )
         )
+
+    requirement_frames = _requirement_frames(run_dir)
+    if requirement_frames is not None:
+        control, leakage = requirement_frames
+        configurations = sorted(
+            set(control["hrir_configuration"]).intersection(
+                leakage["hrir_configuration"]
+            )
+        )
+        for label in configurations:
+            slug = _configuration_slug(label)
+            outputs.extend(
+                _save(
+                    _plot_control_path_mbstoi(control, label),
+                    figures_dir / f"control_path_mbstoi_{slug}",
+                    normalized_formats,
+                    overwrite,
+                )
+            )
+            outputs.extend(
+                _save(
+                    _plot_separator_sdr_mbstoi(leakage, label),
+                    figures_dir / f"separator_sdr_mbstoi_{slug}",
+                    normalized_formats,
+                    overwrite,
+                )
+            )
     return outputs

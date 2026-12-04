@@ -81,6 +81,28 @@ class SigmaIntelligibilityConfig:
 
 
 @dataclass(frozen=True)
+class SystemRequirementsConfig:
+    enabled: bool
+    speech_styles: tuple[str, ...]
+    pairs_per_style: int
+    pair_selection_mode: str
+    evaluation_duration_s: float
+    source_separations_deg: tuple[float, ...]
+    sigma_policy: str
+    sigma_to_separation_ratio: float
+    interferer_sides: tuple[int, ...]
+    control_delays_ms: tuple[float, ...]
+    angular_velocities_deg_s: tuple[float, ...]
+    separator_sdr_candidate_mode: str
+    coarse_leakage_sdr_db: tuple[float, ...]
+    leakage_sdr_db: tuple[float, ...]
+    dynamic_hrir_step_deg: float
+    bootstrap_samples: int
+    bootstrap_seed: int
+    workers: int
+
+
+@dataclass(frozen=True)
 class BenchmarkConfig:
     experiment_id: str
     seed: int
@@ -125,6 +147,28 @@ class BenchmarkConfig:
             convergence_pair_count=3,
             convergence_head_angle_step_deg=2.0,
             convergence_mbstoi_tolerance=0.005,
+            workers=0,
+        )
+    )
+    system_requirements: SystemRequirementsConfig = field(
+        default_factory=lambda: SystemRequirementsConfig(
+            enabled=False,
+            speech_styles=("regular",),
+            pairs_per_style=1,
+            pair_selection_mode="reuse_sigma_validation",
+            evaluation_duration_s=4.0,
+            source_separations_deg=tuple(float(value) for value in range(10, 181, 10)),
+            sigma_policy="analytical_circular",
+            sigma_to_separation_ratio=0.4,
+            interferer_sides=(-1, 1),
+            control_delays_ms=(0.0, 20.0, 40.0, 80.0, 120.0, 160.0, 200.0),
+            angular_velocities_deg_s=(30.0, 60.0, 120.0),
+            separator_sdr_candidate_mode="coarse_to_fine",
+            coarse_leakage_sdr_db=(float("inf"), 40.0, 30.0, 20.0, 10.0, 0.0),
+            leakage_sdr_db=(float("inf"), 40.0, 30.0, 20.0, 15.0, 10.0, 5.0, 0.0),
+            dynamic_hrir_step_deg=2.0,
+            bootstrap_samples=5000,
+            bootstrap_seed=20261204,
             workers=0,
         )
     )

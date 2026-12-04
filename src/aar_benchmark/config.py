@@ -15,6 +15,7 @@ from .models import (
     SpatialConfig,
     SpatialEnvelopeConfig,
     SigmaIntelligibilityConfig,
+    SystemRequirementsConfig,
 )
 
 
@@ -48,6 +49,9 @@ def load_config(path: str | Path) -> BenchmarkConfig:
     envelope = _mapping(root.get("spatial_envelope"), "spatial_envelope")
     intelligibility = _mapping(
         root.get("sigma_intelligibility", {}), "sigma_intelligibility"
+    )
+    requirements = _mapping(
+        root.get("system_requirements", {}), "system_requirements"
     )
 
     direction = str(spatial.get("positive_azimuth_direction", "")).lower()
@@ -224,6 +228,115 @@ def load_config(path: str | Path) -> BenchmarkConfig:
         or convergence_tolerance < 0
     ):
         raise ConfigError("invalid sigma-intelligibility convergence settings")
+
+    requirements_enabled = bool(requirements.get("enabled", False))
+    requirement_styles = tuple(
+        str(value).strip().lower()
+        for value in requirements.get("speech_styles", ["regular"])
+    )
+    requirement_pairs = int(requirements.get("pairs_per_style", 1))
+    requirement_pair_selection_mode = str(
+        requirements.get("pair_selection_mode", "reuse_sigma_validation")
+    ).strip().lower()
+    requirement_duration = float(
+        requirements.get("evaluation_duration_s", audio.get("segment_duration_s"))
+    )
+    requirement_separations = tuple(
+        float(value)
+        for value in requirements.get("source_separations_deg", separations)
+    )
+    requirement_sigma_policy = str(
+        requirements.get("sigma_policy", "analytical_circular")
+    ).strip().lower()
+    sigma_ratio = float(requirements.get("sigma_to_separation_ratio", 0.4))
+    requirement_sides = tuple(
+        int(value) for value in requirements.get("interferer_sides", [-1, 1])
+    )
+    control_delays = tuple(
+        sorted({float(value) for value in requirements.get("control_delays_ms", [0, 20, 40, 80, 120, 160, 200])})
+    )
+    angular_velocities = tuple(
+        sorted({float(value) for value in requirements.get("angular_velocities_deg_s", [30, 60, 120])})
+    )
+    separator_sdr_candidate_mode = str(
+        requirements.get("separator_sdr_candidate_mode", "coarse_to_fine")
+    ).strip().lower()
+    requirement_leakages = tuple(
+        sorted(
+            {float(value) for value in requirements.get("leakage_sdr_db", [math.inf, 40, 30, 20, 15, 10, 5, 0])},
+            key=lambda value: (not math.isinf(value), -value),
+        )
+    )
+    coarse_requirement_leakages = tuple(
+        sorted(
+            {
+                float(value)
+                for value in requirements.get(
+                    "coarse_leakage_sdr_db", [math.inf, 40, 30, 20, 10, 0]
+                )
+            },
+            key=lambda value: (not math.isinf(value), -value),
+        )
+    )
+    dynamic_hrir_step = float(requirements.get("dynamic_hrir_step_deg", 2.0))
+    requirement_bootstrap_samples = int(
+        requirements.get("bootstrap_samples", bootstrap_samples)
+    )
+    requirement_bootstrap_seed = int(
+        requirements.get("bootstrap_seed", bootstrap_seed)
+    )
+    requirement_workers = int(requirements.get("workers", 0))
+    if not requirement_styles or any(not value for value in requirement_styles):
+        raise ConfigError("system_requirements.speech_styles cannot be empty")
+    if requirement_pairs < 1:
+        raise ConfigError("system_requirements.pairs_per_style must be positive")
+    if requirement_pair_selection_mode not in {
+        "reuse_sigma_validation",
+        "speaker_disjoint",
+    }:
+        raise ConfigError(
+            "system_requirements.pair_selection_mode must be reuse_sigma_validation or speaker_disjoint"
+        )
+    if not 0 < requirement_duration <= float(audio.get("segment_duration_s")):
+        raise ConfigError("system-requirements duration must fit within the audio segment")
+    if not requirement_separations or any(value <= 0 for value in requirement_separations):
+        raise ConfigError("system-requirements separations must be positive")
+    if any(value not in separations for value in requirement_separations):
+        raise ConfigError("system-requirements separations must appear in spatial_envelope")
+    if sigma_ratio <= 0 or dynamic_hrir_step <= 0:
+        raise ConfigError("system-requirements sigma ratio and HRIR step must be positive")
+    if requirement_sigma_policy not in {"analytical_circular", "fixed_ratio"}:
+        raise ConfigError(
+            "system_requirements.sigma_policy must be analytical_circular or fixed_ratio"
+        )
+    if set(requirement_sides) - {-1, 1} or not requirement_sides:
+        raise ConfigError("system_requirements.interferer_sides may contain only -1 and 1")
+    if not control_delays or any(value < 0 or not math.isfinite(value) for value in control_delays):
+        raise ConfigError("system-requirements control delays must be finite and non-negative")
+    if 0.0 not in control_delays:
+        raise ConfigError("system-requirements control delays must include zero")
+    if not angular_velocities or any(value <= 0 or not math.isfinite(value) for value in angular_velocities):
+        raise ConfigError("system-requirements angular velocities must be finite and positive")
+    if not requirement_leakages or any(
+        not (math.isinf(value) or value >= 0) for value in requirement_leakages
+    ):
+        raise ConfigError("system-requirements leakage SDR values are invalid")
+    if not any(math.isinf(value) for value in requirement_leakages):
+        raise ConfigError("system-requirements leakage SDR must include infinity")
+    if separator_sdr_candidate_mode not in {"all", "coarse_to_fine"}:
+        raise ConfigError(
+            "system_requirements.separator_sdr_candidate_mode must be all or coarse_to_fine"
+        )
+    if not coarse_requirement_leakages or any(
+        value not in requirement_leakages for value in coarse_requirement_leakages
+    ):
+        raise ConfigError(
+            "system_requirements.coarse_leakage_sdr_db must be a non-empty subset of leakage_sdr_db"
+        )
+    if requirement_bootstrap_samples < 100:
+        raise ConfigError("system-requirements bootstrap_samples must be at least 100")
+    if requirement_workers < 0:
+        raise ConfigError("system-requirements workers cannot be negative")
     return BenchmarkConfig(
         experiment_id=str(root.get("experiment_id", "")).strip(),
         seed=int(root.get("seed")),
@@ -275,6 +388,26 @@ def load_config(path: str | Path) -> BenchmarkConfig:
             convergence_head_angle_step_deg=convergence_head_step,
             convergence_mbstoi_tolerance=convergence_tolerance,
             workers=workers,
+        ),
+        system_requirements=SystemRequirementsConfig(
+            enabled=requirements_enabled,
+            speech_styles=requirement_styles,
+            pairs_per_style=requirement_pairs,
+            pair_selection_mode=requirement_pair_selection_mode,
+            evaluation_duration_s=requirement_duration,
+            source_separations_deg=requirement_separations,
+            sigma_policy=requirement_sigma_policy,
+            sigma_to_separation_ratio=sigma_ratio,
+            interferer_sides=requirement_sides,
+            control_delays_ms=control_delays,
+            angular_velocities_deg_s=angular_velocities,
+            separator_sdr_candidate_mode=separator_sdr_candidate_mode,
+            coarse_leakage_sdr_db=coarse_requirement_leakages,
+            leakage_sdr_db=requirement_leakages,
+            dynamic_hrir_step_deg=dynamic_hrir_step,
+            bootstrap_samples=requirement_bootstrap_samples,
+            bootstrap_seed=requirement_bootstrap_seed,
+            workers=requirement_workers,
         ),
     )
 
