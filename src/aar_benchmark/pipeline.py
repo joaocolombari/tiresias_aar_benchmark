@@ -28,7 +28,7 @@ from .models import BenchmarkConfig, SceneRecord
 from .oracles import oracle_estimates, reinforce_scene
 from .spatial import HrirDatabase, render_binaural, wrap_degrees
 from .sigma_experiment import run_sigma_experiment
-from .sigma_intelligibility import run_sigma_intelligibility
+from .sigma_intelligibility import _ProgressBar, run_sigma_intelligibility
 
 
 LOGGER = logging.getLogger("aar_benchmark")
@@ -212,84 +212,120 @@ def _prepare_scene(
 def _evaluate_oracles(config: BenchmarkConfig, run_dir: Path, scene_meta: list[dict[str, Any]]) -> None:
     separator_rows: list[dict[str, Any]] = []
     system_rows: list[dict[str, Any]] = []
-    for metadata in scene_meta:
-        scene_id = metadata["scene_id"]
-        scene_dir = run_dir / "scenes" / scene_id
-        source_a = read_audio(scene_dir / "source_A.wav", config.audio.sample_rate_hz)
-        source_b = read_audio(scene_dir / "source_B.wav", config.audio.sample_rate_hz)
-        direct = source_a + source_b
-        gain_a, gain_b, attention = _scene_gains(config, metadata)
-        ideal_output = reinforce_scene(direct, source_a, source_b, gain_a, gain_b)
-        ideal_mbstoi = mbstoi_score(
-            source_a[:, 0],
-            source_a[:, 1],
-            ideal_output[:, 0],
-            ideal_output[:, 1],
-            config.audio.sample_rate_hz,
-            config.sigma_intelligibility.mbstoi_grid_coarseness,
-        )
+    progress = _ProgressBar(
+        len(scene_meta) * (len(config.oracle_conditions) + 1),
+        label="oracle MBSTOI",
+    )
+    try:
+        for scene_index, metadata in enumerate(scene_meta, start=1):
+            scene_id = metadata["scene_id"]
+            LOGGER.info(
+                "oracle scene %d/%d: %s (%d conditions)",
+                scene_index,
+                len(scene_meta),
+                scene_id,
+                len(config.oracle_conditions),
+            )
+            scene_dir = run_dir / "scenes" / scene_id
+            source_a = read_audio(scene_dir / "source_A.wav", config.audio.sample_rate_hz)
+            source_b = read_audio(scene_dir / "source_B.wav", config.audio.sample_rate_hz)
+            direct = source_a + source_b
+            gain_a, gain_b, attention = _scene_gains(config, metadata)
+            ideal_output = reinforce_scene(direct, source_a, source_b, gain_a, gain_b)
+            ideal_mbstoi = mbstoi_score(
+                source_a[:, 0],
+                source_a[:, 1],
+                ideal_output[:, 0],
+                ideal_output[:, 1],
+                config.audio.sample_rate_hz,
+                config.sigma_intelligibility.mbstoi_grid_coarseness,
+            )
+            progress.update(1)
 
-        for condition in config.oracle_conditions:
-            if condition.name == "UNPROC":
-                output = direct.copy()
-                estimate_a = estimate_b = None
-            else:
-                delay_samples = int(round(condition.delay_ms * config.audio.sample_rate_hz / 1000.0))
-                estimate_a, estimate_b = oracle_estimates(
-                    source_a,
-                    source_b,
-                    delay_samples,
-                    condition.leakage_db,
-                )
-                output = reinforce_scene(direct, estimate_a, estimate_b, gain_a, gain_b)
-                aligned_a = _aligned_for_separator_metric(estimate_a, delay_samples)
-                aligned_b = _aligned_for_separator_metric(estimate_b, delay_samples)
-                valid_length = len(source_a) - delay_samples
-                if valid_length < int(0.5 * config.audio.sample_rate_hz):
-                    raise ValueError(
-                        f"oracle delay leaves too little aligned audio in {condition.name} for {scene_id}"
+            for condition in config.oracle_conditions:
+                if condition.name == "UNPROC":
+                    output = direct.copy()
+                    estimate_a = estimate_b = None
+                else:
+                    delay_samples = int(
+                        round(
+                            condition.delay_ms
+                            * config.audio.sample_rate_hz
+                            / 1000.0
+                        )
                     )
-                separator_rows.append(
+                    estimate_a, estimate_b = oracle_estimates(
+                        source_a,
+                        source_b,
+                        delay_samples,
+                        condition.leakage_db,
+                    )
+                    output = reinforce_scene(
+                        direct, estimate_a, estimate_b, gain_a, gain_b
+                    )
+                    aligned_a = _aligned_for_separator_metric(
+                        estimate_a, delay_samples
+                    )
+                    aligned_b = _aligned_for_separator_metric(
+                        estimate_b, delay_samples
+                    )
+                    valid_length = len(source_a) - delay_samples
+                    if valid_length < int(0.5 * config.audio.sample_rate_hz):
+                        raise ValueError(
+                            "oracle delay leaves too little aligned audio in "
+                            f"{condition.name} for {scene_id}"
+                        )
+                    separator_rows.append(
+                        {
+                            "scene_id": scene_id,
+                            "split": metadata["split"],
+                            "condition": condition.name,
+                            "delay_ms": condition.delay_ms,
+                            "leakage_db": condition.leakage_db,
+                            **separator_metrics(
+                                aligned_a[:valid_length],
+                                aligned_b[:valid_length],
+                                source_a[:valid_length],
+                                source_b[:valid_length],
+                            ),
+                        }
+                    )
+                system_rows.append(
                     {
                         "scene_id": scene_id,
                         "split": metadata["split"],
                         "condition": condition.name,
                         "delay_ms": condition.delay_ms,
                         "leakage_db": condition.leakage_db,
-                        **separator_metrics(
-                            aligned_a[:valid_length],
-                            aligned_b[:valid_length],
-                            source_a[:valid_length],
-                            source_b[:valid_length],
+                        **attention,
+                        **system_metrics(
+                            output, ideal_output, source_a, source_b
+                        ),
+                        **binaural_intelligibility_metrics(
+                            output,
+                            ideal_output,
+                            source_a,
+                            config.audio.sample_rate_hz,
+                            config.sigma_intelligibility.mbstoi_grid_coarseness,
+                            oracle_score=ideal_mbstoi,
                         ),
                     }
                 )
-            system_rows.append(
-                {
-                    "scene_id": scene_id,
-                    "split": metadata["split"],
-                    "condition": condition.name,
-                    "delay_ms": condition.delay_ms,
-                    "leakage_db": condition.leakage_db,
-                    **attention,
-                    **system_metrics(output, ideal_output, source_a, source_b),
-                    **binaural_intelligibility_metrics(
-                        output,
-                        ideal_output,
-                        source_a,
-                        config.audio.sample_rate_hz,
-                        config.sigma_intelligibility.mbstoi_grid_coarseness,
-                        oracle_score=ideal_mbstoi,
-                    ),
-                }
-            )
+                progress.update(1)
+    finally:
+        progress.close()
     metrics_dir = run_dir / "metrics"
     metrics_dir.mkdir(parents=True, exist_ok=True)
     pd.DataFrame(separator_rows).to_csv(metrics_dir / "oracle_separator_metrics.csv", index=False)
     pd.DataFrame(system_rows).to_csv(metrics_dir / "oracle_system_metrics.csv", index=False)
 
 
-def prepare_run(config: BenchmarkConfig, run_id: str | None = None, overwrite: bool = False) -> Path:
+def prepare_run(
+    config: BenchmarkConfig,
+    run_id: str | None = None,
+    overwrite: bool = False,
+    evaluate_oracles: bool = True,
+) -> Path:
     errors = validate_paths(config)
     if errors:
         raise ValueError("; ".join(errors))
@@ -344,7 +380,8 @@ def prepare_run(config: BenchmarkConfig, run_id: str | None = None, overwrite: b
             "signal_model": "direct + (gain_A - 1) * estimate_A + (gain_B - 1) * estimate_B",
         },
     )
-    _evaluate_oracles(config, run_dir, scene_meta)
+    if evaluate_oracles:
+        _evaluate_oracles(config, run_dir, scene_meta)
     LOGGER.info("prepared %d scenes in %s", len(scenes), run_dir)
     return run_dir
 
@@ -601,12 +638,18 @@ def run_oracle_pipeline(
     run_id: str | None = None,
     overwrite: bool = False,
 ) -> Path:
-    run_dir = prepare_run(config, run_id, overwrite)
+    LOGGER.info("Phase A: preparing binaural scenes")
+    run_dir = prepare_run(
+        config, run_id, overwrite, evaluate_oracles=False
+    )
+    LOGGER.info("Phase A: deriving and validating the sigma policy")
     run_sigma_experiment(config, run_dir)
     run_sigma_intelligibility(config, run_dir)
+    LOGGER.info("Phase A: evaluating controlled oracle conditions")
     reevaluate_oracles(config, run_dir)
     from .spatial_envelope import run_spatial_envelope
 
+    LOGGER.info("Phase A: evaluating the spatial operating envelope")
     run_spatial_envelope(config, run_dir)
     build_oracle_report(run_dir)
     return run_dir
