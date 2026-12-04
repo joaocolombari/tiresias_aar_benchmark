@@ -55,16 +55,19 @@ the same on macOS, Linux and Windows.
 For a Windows analysis server, install the runtime without the test-only tools:
 
 ```powershell
-py -3.11 -m venv .venv
+powershell -ExecutionPolicy Bypass -File scripts\setup_windows.ps1
 .\.venv\Scripts\Activate.ps1
-python -m pip install --upgrade pip
-python -m pip install -r requirements-server.txt
 ```
 
-`pyclarity`, installed by `requirements-server.txt`, brings the official
-MBSTOI implementation and its PyTorch dependencies. The first installation can
-therefore take several minutes on Windows. The current analyses use MBSTOI on
-the CPU; a GPU is not required for the oracle campaign.
+The setup installs the benchmark dependencies first and then installs
+`pyclarity==0.9.0` without its unrelated optional runtime stack. The benchmark
+imports only `clarity.evaluator.mbstoi`, which depends on NumPy, SciPy and
+PyYAML already installed by the project. A normal dependency-resolved
+`pyclarity` installation also pulls `pyflac`; on Windows, pip may try to compile
+that package with Microsoft Visual C++ even though FLAC I/O is not used here.
+The setup script avoids that unnecessary build and verifies the MBSTOI import.
+The current analyses run MBSTOI on the CPU; a GPU is not required for the
+oracle campaign.
 
 ## Complete Campaign Command
 
