@@ -20,7 +20,7 @@ dependencies = [
 
 [project.optional-dependencies]
 metrics = ["pystoi>=0.4,<1"]
-intelligibility = ["pyclarity>=0.9,<1"]
+intelligibility = ["pyclarity>=0.9,<1", "numba>=0.60,<1"]
 dev = ["pytest>=8,<9"]
 
 [project.scripts]
@@ -28,6 +28,9 @@ aar-benchmark = "aar_benchmark.cli:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
+
+[tool.setuptools.package-data]
+aar_benchmark = ["resources/*.csv"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

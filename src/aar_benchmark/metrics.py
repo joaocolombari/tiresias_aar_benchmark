@@ -1,7 +1,9 @@
 from __future__ import annotations
 
+import csv
 import math
 import logging
+from pathlib import Path
 from typing import Callable
 
 import numpy as np
@@ -9,6 +11,133 @@ import numpy as np
 
 EPS = 1e-12
 MbstoiFunction = Callable[[np.ndarray, np.ndarray, np.ndarray, np.ndarray, int, int], float]
+HaspiFunction = Callable[
+    [np.ndarray, np.ndarray, int, np.ndarray, np.ndarray, float, int], float
+]
+
+
+def load_bisgaard_audiograms(
+    path: Path,
+    profiles: tuple[str, ...],
+) -> dict[str, tuple[np.ndarray, np.ndarray]]:
+    """Load selected symmetric Bisgaard audiograms without fitting or gain."""
+    if not path.is_file():
+        raise FileNotFoundError(f"Bisgaard audiogram table not found: {path}")
+    available: dict[str, tuple[np.ndarray, np.ndarray]] = {
+        "NH": (
+            np.array([250, 500, 1000, 2000, 4000, 6000], dtype=float),
+            np.zeros(6, dtype=float),
+        )
+    }
+    with path.open(encoding="utf-8", newline="") as stream:
+        for row in csv.DictReader(stream):
+            frequencies: list[float] = []
+            levels: list[float] = []
+            for key, value in row.items():
+                if key.startswith("hl_"):
+                    frequencies.append(float(key.removeprefix("hl_")))
+                    levels.append(float(value))
+            available[row["profile"].strip().upper()] = (
+                np.asarray(frequencies, dtype=float),
+                np.asarray(levels, dtype=float),
+            )
+    missing = [profile for profile in profiles if profile not in available]
+    if missing:
+        raise ValueError(
+            "unknown Bisgaard profiles: " + ", ".join(missing)
+        )
+    return {profile: available[profile] for profile in profiles}
+
+
+def haspi_score(
+    clean: np.ndarray,
+    degraded: np.ndarray,
+    sample_rate_hz: int,
+    audiogram_frequencies_hz: np.ndarray,
+    audiogram_levels_db_hl: np.ndarray,
+    level1_db_spl: float,
+    random_seed: int,
+) -> float:
+    """Compute monaural HASPI v2 with no hearing-aid processing."""
+    try:
+        from clarity.evaluator.haspi import haspi_v2
+        from clarity.utils.audiogram import Audiogram
+    except ModuleNotFoundError as error:
+        raise RuntimeError(
+            "HASPI dependencies are missing. On Windows run "
+            "scripts\\setup_windows.ps1; otherwise install pyclarity and numba."
+        ) from error
+    audiogram = Audiogram(
+        levels=np.asarray(audiogram_levels_db_hl, dtype=float),
+        frequencies=np.asarray(audiogram_frequencies_hz, dtype=float),
+    )
+    random_state = np.random.get_state()
+    try:
+        np.random.seed(random_seed)
+        score, _ = haspi_v2(
+            np.asarray(clean, dtype=float),
+            sample_rate_hz,
+            np.asarray(degraded, dtype=float),
+            sample_rate_hz,
+            audiogram,
+            level1=float(level1_db_spl),
+            itype=0,
+        )
+    finally:
+        np.random.set_state(random_state)
+    return float(score)
+
+
+def haspi_ear_scores(
+    target: np.ndarray,
+    output: np.ndarray,
+    sample_rate_hz: int,
+    audiogram_frequencies_hz: np.ndarray,
+    audiogram_levels_db_hl: np.ndarray,
+    presentation_level_db_spl: float,
+    random_seed: int = 0,
+    metric: HaspiFunction = haspi_score,
+) -> dict[str, float]:
+    """Score both ears using one scene-level SPL calibration.
+
+    The pooled RMS of the clean binaural target is mapped to the configured
+    presentation level. The same calibration is then reused for every output
+    derived from that scene, preserving interaural and condition-level changes.
+    """
+    target = np.asarray(target, dtype=float)
+    output = np.asarray(output, dtype=float)
+    if target.ndim != 2 or output.shape != target.shape or target.shape[1] != 2:
+        raise ValueError("HASPI expects equal [samples, 2 ears] target and output arrays")
+    reference_rms = float(np.sqrt(np.mean(target**2)))
+    if reference_rms <= EPS:
+        raise ValueError("HASPI clean target has zero RMS")
+    level1 = float(presentation_level_db_spl - 20.0 * np.log10(reference_rms))
+    left = metric(
+        target[:, 0],
+        output[:, 0],
+        sample_rate_hz,
+        audiogram_frequencies_hz,
+        audiogram_levels_db_hl,
+        level1,
+        random_seed,
+    )
+    right = metric(
+        target[:, 1],
+        output[:, 1],
+        sample_rate_hz,
+        audiogram_frequencies_hz,
+        audiogram_levels_db_hl,
+        level1,
+        random_seed + 1,
+    )
+    return {
+        "left": float(left),
+        "right": float(right),
+        "mean": float((left + right) / 2.0),
+        "better": float(max(left, right)),
+        "worse": float(min(left, right)),
+        "level1_db_spl": level1,
+    }
 
 
 def mbstoi_score(

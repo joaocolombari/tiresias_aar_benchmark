@@ -77,8 +77,9 @@ The `campaign` command runs or resumes all currently integrated stages:
 2. analytical and rendered-speech sigma validation;
 3. spatial operating-envelope analysis;
 4. resumable control-path and separator-SDR coarse-to-fine analyses;
-5. Phase B evaluation of every supplied real-separator output directory;
-6. figures and consolidated reports.
+5. resumable HASPI analysis over its prespecified hearing-loss subgrid;
+6. Phase B evaluation of every supplied real-separator output directory;
+7. figures and consolidated reports.
 
 On the Windows server, a complete pilot including two real separators can be
 started with one PowerShell command:
@@ -379,6 +380,13 @@ python -m aar_benchmark system-requirements \
   --run-dir outputs/pilot_001 \
   --stage fine
 
+python -m aar_benchmark haspi-requirements \
+  --config configs/pilot.yaml \
+  --run-dir outputs/pilot_001 \
+  --stage all \
+  --workers 8 \
+  --log-file outputs/logs/pilot_001_haspi.log
+
 python -m aar_benchmark figures \
   --run-dir outputs/pilot_001 \
   --formats png pdf \
@@ -418,6 +426,22 @@ Interferers are rendered on both sides and averaged within each `pair_id`
 before uncertainty is estimated across speech pairs. Separate results are
 retained for every HATS/microphone configuration. Pair/HATS checkpoints allow
 the MBSTOI run to resume after interruption.
+
+The HASPI command is a separate resumable pass over the same pairs, geometry,
+sigma policy, control conditions and the separator-SDR values retained by the
+coarse/fine analysis. It uses the clean rendered target as the intrusive
+reference and evaluates `UNPROC`, `ORACLE0` and impaired oracle outputs. The
+ears are scored independently with symmetric Bisgaard audiograms. No CAMFIT,
+NAL-R, WDRC, openMHA processing or other hearing-aid fitting is applied. The
+pooled clean-target binaural RMS is mapped to the configured presentation
+level, and that calibration is held fixed across every condition derived from
+the scene.
+
+The checked-in pilot prespecifies a smaller HASPI grid to keep the auditory
+model tractable: source separations 30, 60, 90, 120 and 180 degrees; control
+delays 0, 20 and 40 ms; and separator SDR values ideal, 20, 10, 5 and 0 dB.
+This subset is configured in YAML rather than selected after inspecting HASPI
+results.
 
 The checked-in `pilot.yaml` uses the same three distinct-speaker pairs from
 each of the seven EARS speech styles used by sigma validation, for 21 `pair_id`
@@ -507,9 +531,9 @@ The oracle evaluations are deliberately split into two levels:
    `UNPROC`, TIR loss relative to `ORACLE0`, effective-gain errors, and output
    SNR/SI-SDR relative to the `ORACLE0` waveform.
 
-The current pilot reports MBSTOI without a hearing-loss model as a smoke-level
-prediction. HASPI/HASQI, listening-test evidence and final inferential
-statistics remain outside this software-validation run.
+The current pilot reports MBSTOI for normal hearing and HASPI for the configured
+Bisgaard audiograms. Both are model predictions; listening-test evidence and
+final inferential statistics remain outside this software-validation run.
 
 ## Phase B: Real Separators
 

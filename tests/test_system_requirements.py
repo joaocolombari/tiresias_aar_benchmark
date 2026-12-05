@@ -9,7 +9,16 @@ import pandas as pd
 import soundfile as sf
 
 from aar_benchmark.config import load_config
-from aar_benchmark.models import HrirConfiguration, SpeechItem, SystemRequirementsConfig
+from aar_benchmark.haspi_requirements import (
+    evaluate_haspi_control_pair,
+    evaluate_haspi_separator_pair,
+)
+from aar_benchmark.models import (
+    HaspiRequirementsConfig,
+    HrirConfiguration,
+    SpeechItem,
+    SystemRequirementsConfig,
+)
 from aar_benchmark.sigma_intelligibility import StylePair
 from aar_benchmark.system_requirements import (
     _checkpoint_token,
@@ -36,6 +45,20 @@ def _fake_mbstoi(
     scale = np.dot(degraded, clean) / (np.dot(clean, clean) + 1e-12)
     residual = degraded - scale * clean
     return float(1.0 / (1.0 + np.mean(residual**2) / (np.mean(clean**2) + 1e-12)))
+
+
+def _fake_haspi(
+    clean: np.ndarray,
+    degraded: np.ndarray,
+    sample_rate_hz: int,
+    frequencies: np.ndarray,
+    levels: np.ndarray,
+    level1: float,
+    random_seed: int,
+) -> float:
+    del sample_rate_hz, frequencies, levels, level1, random_seed
+    error = np.mean((clean - degraded) ** 2)
+    return float(1.0 / (1.0 + error / (np.mean(clean**2) + 1e-12)))
 
 
 def _fixture(tmp_path: Path) -> tuple[object, StylePair, HrirConfiguration]:
@@ -160,6 +183,56 @@ def test_control_and_leakage_references_have_zero_loss(tmp_path: Path) -> None:
     assert np.allclose(zero_delay["mbstoi_loss_vs_ideal_control"], 0.0)
     assert np.allclose(zero_delay["component_tir_loss_db"], 0.0)
     assert np.allclose(ideal_separator["mbstoi_loss_vs_ideal_separator"], 0.0)
+
+
+def test_haspi_references_have_zero_loss_without_hearing_aid_processing(
+    tmp_path: Path,
+) -> None:
+    config, pair, hrir = _fixture(tmp_path)
+    audiogram_path = (
+        Path(__file__).parents[1]
+        / "src"
+        / "aar_benchmark"
+        / "resources"
+        / "bisgaard_2010_audiograms.csv"
+    )
+    config = replace(
+        config,
+        haspi_requirements=HaspiRequirementsConfig(
+            enabled=True,
+            audiogram_csv=audiogram_path,
+            profiles=("NH", "N3"),
+            presentation_level_db_spl=65.0,
+            source_separations_deg=(30.0,),
+            control_delays_ms=(0.0, 20.0),
+            angular_velocities_deg_s=(30.0,),
+            separator_sdr_db=(float("inf"), 10.0),
+            bootstrap_samples=100,
+            bootstrap_seed=2,
+            workers=0,
+        ),
+    )
+
+    control = evaluate_haspi_control_pair(config, pair, hrir, _fake_haspi)
+    separator = evaluate_haspi_separator_pair(
+        config,
+        pair,
+        hrir,
+        {30.0: (float("inf"), 10.0)},
+        _fake_haspi,
+    )
+
+    zero_delay = control.loc[np.isclose(control["control_delay_ms"], 0.0)]
+    ideal_separator = separator.loc[np.isinf(separator["separator_sdr_db"])]
+    assert set(control["audiogram"]) == {"NH", "N3"}
+    assert set(separator["processing_rule"]) == {"none"}
+    for aggregation in ("left", "right", "mean", "better", "worse"):
+        assert np.allclose(
+            zero_delay[f"haspi_loss_vs_ideal_{aggregation}"], 0.0
+        )
+        assert np.allclose(
+            ideal_separator[f"haspi_loss_vs_ideal_{aggregation}"], 0.0
+        )
 
 
 def test_checkpoint_is_independent_of_worker_count(tmp_path: Path) -> None:

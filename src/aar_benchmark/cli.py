@@ -9,6 +9,7 @@ from pathlib import Path
 from .campaign import parse_separator_spec, run_campaign
 from .config import ConfigError, load_config
 from .downloads import download_datasets, offer_download
+from .haspi_requirements import run_haspi_requirements
 from .pipeline import (
     build_report,
     doctor,
@@ -108,6 +109,24 @@ def _parser() -> argparse.ArgumentParser:
         help="override system-requirements workers; 0 selects up to eight automatically",
     )
     requirements.add_argument("--log-file", type=Path)
+
+    haspi = subcommands.add_parser(
+        "haspi-requirements",
+        help="evaluate hearing-loss-aware oracle requirements without hearing-aid processing",
+    )
+    haspi.add_argument("--config", required=True, type=Path)
+    haspi.add_argument("--run-dir", required=True, type=Path)
+    haspi.add_argument(
+        "--stage",
+        choices=("control", "separator", "all"),
+        default="all",
+    )
+    haspi.add_argument(
+        "--workers",
+        type=int,
+        help="override HASPI workers; 0 selects up to eight automatically",
+    )
+    haspi.add_argument("--log-file", type=Path)
 
     campaign = subcommands.add_parser(
         "campaign",
@@ -237,6 +256,28 @@ def main(argv: list[str] | None = None) -> None:
                     ),
                 )
             result = run_system_requirements(
+                config, args.run_dir.resolve(), stage=args.stage
+            )
+            print(json.dumps([str(path) for path in result], indent=2))
+        elif args.command == "haspi-requirements":
+            config = load_config(args.config)
+            if not config.haspi_requirements.enabled:
+                config = replace(
+                    config,
+                    haspi_requirements=replace(
+                        config.haspi_requirements, enabled=True
+                    ),
+                )
+            if args.workers is not None:
+                if args.workers < 0:
+                    raise ValueError("workers cannot be negative")
+                config = replace(
+                    config,
+                    haspi_requirements=replace(
+                        config.haspi_requirements, workers=args.workers
+                    ),
+                )
+            result = run_haspi_requirements(
                 config, args.run_dir.resolve(), stage=args.stage
             )
             print(json.dumps([str(path) for path in result], indent=2))

@@ -1,7 +1,11 @@
+from pathlib import Path
+
 import numpy as np
 
 from aar_benchmark.metrics import (
     binaural_intelligibility_metrics,
+    haspi_ear_scores,
+    load_bisgaard_audiograms,
     separator_metrics,
     system_metrics,
 )
@@ -70,3 +74,61 @@ def test_mbstoi_loss_uses_common_clean_target_reference() -> None:
     assert np.isclose(metrics["oracle_mbstoi"], 0.8)
     assert np.isclose(metrics["output_mbstoi"], 0.6)
     assert np.isclose(metrics["mbstoi_loss_vs_oracle"], 0.2)
+
+
+def test_bisgaard_loader_includes_normal_hearing_and_selected_profiles() -> None:
+    path = (
+        Path(__file__).parents[1]
+        / "src"
+        / "aar_benchmark"
+        / "resources"
+        / "bisgaard_2010_audiograms.csv"
+    )
+    profiles = load_bisgaard_audiograms(path, ("NH", "N3", "S2"))
+
+    assert tuple(profiles) == ("NH", "N3", "S2")
+    assert np.allclose(profiles["NH"][1], 0.0)
+    assert np.array_equal(
+        profiles["N3"][1],
+        [35.0, 35.0, 35.0, 35.0, 40.0, 45.0, 50.0, 55.0, 60.0, 65.0],
+    )
+
+
+def test_haspi_ear_scores_use_one_scene_calibration_without_processing() -> None:
+    target = np.column_stack((np.full(100, 0.1), np.full(100, 0.2)))
+    output = np.column_stack((np.full(100, 0.3), np.full(100, 0.4)))
+    received_levels: list[float] = []
+
+    def fake_haspi(
+        clean: np.ndarray,
+        degraded: np.ndarray,
+        sample_rate_hz: int,
+        frequencies: np.ndarray,
+        levels: np.ndarray,
+        level1: float,
+        random_seed: int,
+    ) -> float:
+        del clean, sample_rate_hz, frequencies, levels, random_seed
+        received_levels.append(level1)
+        return float(np.mean(degraded))
+
+    scores = haspi_ear_scores(
+        target,
+        output,
+        44100,
+        np.array([250, 500, 1000, 2000, 4000, 6000]),
+        np.zeros(6),
+        65.0,
+        random_seed=2026,
+        metric=fake_haspi,
+    )
+
+    expected_rms = np.sqrt(np.mean(target**2))
+    expected_level1 = 65.0 - 20.0 * np.log10(expected_rms)
+    assert np.allclose(received_levels, expected_level1)
+    assert np.isclose(scores["left"], 0.3)
+    assert np.isclose(scores["right"], 0.4)
+    assert np.isclose(scores["mean"], 0.35)
+    assert np.isclose(scores["better"], 0.4)
+    assert np.isclose(scores["worse"], 0.3)
+    assert np.isclose(scores["level1_db_spl"], expected_level1)

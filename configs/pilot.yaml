@@ -93,6 +93,19 @@ system_requirements:
   bootstrap_seed: 20261204
   workers: 0
 
+haspi_requirements:
+  enabled: true
+  audiogram_csv: "../src/aar_benchmark/resources/bisgaard_2010_audiograms.csv"
+  profiles: [NH, N1, N3, N5, S1, S2]
+  presentation_level_db_spl: 65
+  source_separations_deg: [30, 60, 90, 120, 180]
+  control_delays_ms: [0, 20, 40]
+  angular_velocities_deg_s: [30, 60, 120]
+  separator_sdr_db: [.inf, 20, 10, 5, 0]
+  bootstrap_samples: 5000
+  bootstrap_seed: 20261205
+  workers: 0
+
 oracles:
   delay_ms: [0, 5, 10, 15, 20, 25, 30, 35, 40, 45, 50]
   leakage_sdr_db: [.inf, 40, 35, 30, 27.5, 25, 22.5, 20, 17.5, 15, 12.5, 10, 7.5, 5, 2.5, 0]

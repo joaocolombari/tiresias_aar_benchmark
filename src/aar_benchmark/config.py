@@ -11,6 +11,7 @@ from .models import (
     AudioConfig,
     BenchmarkConfig,
     HrirConfiguration,
+    HaspiRequirementsConfig,
     OracleCondition,
     SpatialConfig,
     SpatialEnvelopeConfig,
@@ -53,6 +54,7 @@ def load_config(path: str | Path) -> BenchmarkConfig:
     requirements = _mapping(
         root.get("system_requirements", {}), "system_requirements"
     )
+    haspi = _mapping(root.get("haspi_requirements", {}), "haspi_requirements")
 
     direction = str(spatial.get("positive_azimuth_direction", "")).lower()
     if direction not in {"left", "right"}:
@@ -337,6 +339,89 @@ def load_config(path: str | Path) -> BenchmarkConfig:
         raise ConfigError("system-requirements bootstrap_samples must be at least 100")
     if requirement_workers < 0:
         raise ConfigError("system-requirements workers cannot be negative")
+
+    haspi_enabled = bool(haspi.get("enabled", False))
+    haspi_profiles = tuple(
+        str(value).strip().upper()
+        for value in haspi.get("profiles", ["NH", "N1", "N3", "N5", "S1", "S2"])
+    )
+    if not haspi_profiles or any(not value for value in haspi_profiles):
+        raise ConfigError("haspi_requirements.profiles cannot be empty")
+    if len(set(haspi_profiles)) != len(haspi_profiles):
+        raise ConfigError("haspi_requirements.profiles must be unique")
+    presentation_level = float(haspi.get("presentation_level_db_spl", 65.0))
+    if not math.isfinite(presentation_level):
+        raise ConfigError("haspi_requirements.presentation_level_db_spl must be finite")
+    haspi_bootstrap_samples = int(
+        haspi.get("bootstrap_samples", requirement_bootstrap_samples)
+    )
+    haspi_bootstrap_seed = int(
+        haspi.get("bootstrap_seed", requirement_bootstrap_seed + 1)
+    )
+    haspi_workers = int(haspi.get("workers", 0))
+    if haspi_bootstrap_samples < 100:
+        raise ConfigError("haspi_requirements.bootstrap_samples must be at least 100")
+    if haspi_workers < 0:
+        raise ConfigError("haspi_requirements.workers cannot be negative")
+    audiogram_csv = resolve(
+        haspi.get(
+            "audiogram_csv",
+            "../src/aar_benchmark/resources/bisgaard_2010_audiograms.csv",
+        )
+    )
+    haspi_separations = tuple(
+        float(value)
+        for value in haspi.get(
+            "source_separations_deg", [30, 60, 90, 120, 180]
+        )
+    )
+    haspi_control_delays = tuple(
+        float(value)
+        for value in haspi.get("control_delays_ms", [0, 20, 40])
+    )
+    haspi_velocities = tuple(
+        float(value)
+        for value in haspi.get("angular_velocities_deg_s", [30, 60, 120])
+    )
+    haspi_sdr = tuple(
+        sorted(
+            {
+                float(value)
+                for value in haspi.get(
+                    "separator_sdr_db", [math.inf, 20, 10, 5, 0]
+                )
+            },
+            key=lambda value: (not math.isinf(value), -value),
+        )
+    )
+    if haspi_enabled and (not haspi_separations or any(
+        value not in requirement_separations for value in haspi_separations
+    )):
+        raise ConfigError(
+            "haspi_requirements.source_separations_deg must be a non-empty "
+            "subset of system_requirements"
+        )
+    if haspi_enabled and (not haspi_control_delays or any(
+        value not in control_delays for value in haspi_control_delays
+    )):
+        raise ConfigError(
+            "haspi_requirements.control_delays_ms must be a non-empty subset "
+            "of system_requirements"
+        )
+    if haspi_enabled and (not haspi_velocities or any(
+        value not in angular_velocities for value in haspi_velocities
+    )):
+        raise ConfigError(
+            "haspi_requirements.angular_velocities_deg_s must be a non-empty "
+            "subset of system_requirements"
+        )
+    if haspi_enabled and (not haspi_sdr or any(
+        value not in requirement_leakages for value in haspi_sdr
+    )):
+        raise ConfigError(
+            "haspi_requirements.separator_sdr_db must be a non-empty subset "
+            "of system_requirements"
+        )
     return BenchmarkConfig(
         experiment_id=str(root.get("experiment_id", "")).strip(),
         seed=int(root.get("seed")),
@@ -409,6 +494,19 @@ def load_config(path: str | Path) -> BenchmarkConfig:
             bootstrap_seed=requirement_bootstrap_seed,
             workers=requirement_workers,
         ),
+        haspi_requirements=HaspiRequirementsConfig(
+            enabled=haspi_enabled,
+            audiogram_csv=audiogram_csv,
+            profiles=haspi_profiles,
+            presentation_level_db_spl=presentation_level,
+            source_separations_deg=haspi_separations,
+            control_delays_ms=haspi_control_delays,
+            angular_velocities_deg_s=haspi_velocities,
+            separator_sdr_db=haspi_sdr,
+            bootstrap_samples=haspi_bootstrap_samples,
+            bootstrap_seed=haspi_bootstrap_seed,
+            workers=haspi_workers,
+        ),
     )
 
 
@@ -437,6 +535,14 @@ def validate_paths(config: BenchmarkConfig) -> list[str]:
             )
     if not config.mmhr_sofa.is_file():
         errors.append(f"MMHR-HRIR SOFA file not found: {config.mmhr_sofa}")
+    if (
+        config.haspi_requirements.enabled
+        and not config.haspi_requirements.audiogram_csv.is_file()
+    ):
+        errors.append(
+            "Bisgaard audiogram table not found: "
+            f"{config.haspi_requirements.audiogram_csv}"
+        )
     for hrir in config.spatial_envelope.hrir_configurations:
         if not hrir.sofa_path.is_file():
             errors.append(f"MMHR-HRIR SOFA file not found: {hrir.sofa_path}")

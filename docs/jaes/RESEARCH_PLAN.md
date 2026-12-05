@@ -314,10 +314,79 @@ Separator diagnostics:
 - measured algorithmic delay;
 - execution time and real-time factor.
 
-HASPI and HASQI remain optional. If used with a Bisgaard audiogram, the study
-must also define presentation level, amplification and any compression. A
-normal-hearing condition and a standard moderate-loss profile such as N3 are
-candidate conditions, not yet frozen.
+MBSTOI remains the primary binaural intelligibility prediction for the
+normal-hearing rendering analysis. HASPI is the complementary
+hearing-loss-aware intelligibility outcome. No hearing-aid fitting,
+amplification, compression, CAMFIT, NAL-R or WDRC is applied: the evaluated
+signals differ only through the AAR source-reinforcement pipeline. Presentation
+level and the selected Bisgaard standard audiograms must be frozen before the
+definitive run.
+
+## Definitive-Campaign TODO
+
+### Multi-HATS and microphone configurations
+
+- [ ] Inspect `KEMAR_s.sofa`, `Head_s.sofa`, `DADEC_s.sofa` and
+  `BKwHA_s.sofa`, recording `Data.IR` dimensions, receiver metadata, sampling
+  rate, source-position convention and available azimuths.
+- [ ] Freeze and document the left/right receiver map for KEMAR, HEAD acoustics
+  and DADEC ear channels.
+- [ ] Identify the B&K ear-channel pair and every valid left/right BTE pair from
+  SOFA metadata or the MMHR-HRIR documentation. Receiver indices must not be
+  inferred from array order alone.
+- [ ] Add a definitive configuration containing KEMAR ears, HEAD acoustics
+  ears, DADEC ears, B&K ears and at least one representative B&K BTE pair.
+- [ ] Add a preflight report that confirms receiver count, selected indices,
+  sample rate, nearest requested source directions and left/right orientation
+  before expensive processing starts.
+- [ ] Run a short polarity and lateralization sanity check for every receiver
+  pair before launching the full campaign.
+- [ ] Run the frozen sigma policy, control-delay analysis and separator-SDR
+  analysis for every configured HATS/microphone condition. Report conditions
+  separately; HATS and microphone configurations are not statistical
+  repetitions.
+- [ ] Test whether the analytical sigma policy remains practically equivalent
+  to the MBSTOI-best candidate across HATS and microphone configurations.
+- [ ] Keep the completed KEMAR pilot as an implementation check. Paper-facing
+  multi-HATS inference must use the frozen full-corpus manifests and not relabel
+  the KEMAR-only run as the definitive campaign.
+
+### HASPI
+
+- [x] Select and pin one validated HASPI implementation and record its
+  version, reference and parameterization. Confirm whether the minimal
+  `pyclarity` installation used for MBSTOI provides the required modules and
+  dependencies on Windows.
+- [x] Define the mapping from digital level to acoustic presentation level.
+  HASPI results must not be generated from an arbitrary dBFS value.
+- [x] Freeze the pilot hearing-loss conditions: normal hearing plus a small,
+  justified set of Bisgaard standard audiograms. Record the left and right
+  audiograms explicitly even when they are symmetric. Reuse the versioned
+  Bisgaard table and listener representation from `tiresias-eval`.
+- [x] Keep hearing-aid processing outside this analysis. Do not apply CAMFIT,
+  NAL-R, WDRC, openMHA processing or any other fitting-dependent gain.
+- [x] Define references consistently: the clean rendered target is the speech
+  reference, while `UNPROC`, `ORACLE0`, impaired oracles and real-separator AAR
+  outputs are evaluated conditions.
+- [x] Because HASPI is monaural, calculate both ears independently
+  and retain left, right, better-ear, worse-ear and prespecified binaural
+  aggregation fields. Do not describe this aggregation as a binaural auditory
+  model.
+- [x] Exclude HASQI. Its standard hearing-loss workflow introduces a
+  fitting-dependent reference and would confound the isolated contribution of
+  AAR reinforcement with the selected prescription.
+- [x] Use a prespecified representative subgrid rather than the complete factorial grid
+  or over prespecified representative and boundary conditions. This decision
+  must be made before inspecting definitive test results because the metrics
+  are computationally expensive.
+- [x] Add validation tests covering identical reference/processed signals,
+  deterministic repeated execution, channel exchange and controlled
+  degradation before launching the server run.
+- [x] Add trial, pair-level and summary tables with audiogram, ear,
+  presentation level, processing rule (`none`), separator, HATS, microphone configuration,
+  source separation and delay as explicit fields.
+- [ ] Update figures and manuscript language so MBSTOI and HASPI are
+  presented as model predictions rather than listening-test outcomes.
 
 ## Open Decisions
 
@@ -328,7 +397,7 @@ candidate conditions, not yet frozen.
 - HATS and source geometries used for training versus held-out evaluation.
 - Final source-position and angular-separation grid.
 - Validation rule used to derive the adaptive sigma policy.
-- Whether HASPI/HASQI and Bisgaard audiograms fit the schedule.
+- Final Bisgaard audiograms and presentation level for HASPI.
 - Whether speech-language-hearing collaborators can take a bounded scientific
   responsibility that reduces rather than increases the core team's workload.
 - Whether the real-time prototype is stable enough for supplementary reporting.

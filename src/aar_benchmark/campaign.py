@@ -5,6 +5,7 @@ from pathlib import Path
 
 from .downloads import download_datasets
 from .figures import generate_figures
+from .haspi_requirements import run_haspi_requirements
 from .models import BenchmarkConfig
 from .pipeline import (
     build_oracle_report,
@@ -75,6 +76,9 @@ def run_campaign(
 
     LOGGER.info("running resumable control-path and separator-SDR analyses")
     run_system_requirements(config, run_dir, stage="all")
+    if config.haspi_requirements.enabled:
+        LOGGER.info("running resumable HASPI analyses without hearing-aid processing")
+        run_haspi_requirements(config, run_dir, stage="all")
 
     for separator_name, estimates_dir in separators:
         metrics_path = run_dir / "metrics" / f"separator_{separator_name}.csv"

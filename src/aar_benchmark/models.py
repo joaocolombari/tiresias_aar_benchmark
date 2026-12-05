@@ -103,6 +103,21 @@ class SystemRequirementsConfig:
 
 
 @dataclass(frozen=True)
+class HaspiRequirementsConfig:
+    enabled: bool
+    audiogram_csv: Path
+    profiles: tuple[str, ...]
+    presentation_level_db_spl: float
+    source_separations_deg: tuple[float, ...]
+    control_delays_ms: tuple[float, ...]
+    angular_velocities_deg_s: tuple[float, ...]
+    separator_sdr_db: tuple[float, ...]
+    bootstrap_samples: int
+    bootstrap_seed: int
+    workers: int
+
+
+@dataclass(frozen=True)
 class BenchmarkConfig:
     experiment_id: str
     seed: int
@@ -169,6 +184,21 @@ class BenchmarkConfig:
             dynamic_hrir_step_deg=2.0,
             bootstrap_samples=5000,
             bootstrap_seed=20261204,
+            workers=0,
+        )
+    )
+    haspi_requirements: HaspiRequirementsConfig = field(
+        default_factory=lambda: HaspiRequirementsConfig(
+            enabled=False,
+            audiogram_csv=Path(""),
+            profiles=("NH", "N1", "N3", "N5", "S1", "S2"),
+            presentation_level_db_spl=65.0,
+            source_separations_deg=(30.0, 60.0, 90.0, 120.0, 180.0),
+            control_delays_ms=(0.0, 20.0, 40.0),
+            angular_velocities_deg_s=(30.0, 60.0, 120.0),
+            separator_sdr_db=(float("inf"), 20.0, 10.0, 5.0, 0.0),
+            bootstrap_samples=5000,
+            bootstrap_seed=20261205,
             workers=0,
         )
     )

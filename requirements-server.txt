@@ -1,1 +1,2 @@
 -e .[metrics]
+numba>=0.60,<1
