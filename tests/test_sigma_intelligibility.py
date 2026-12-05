@@ -96,6 +96,41 @@ def test_style_selection_can_exclude_validation_speakers(tmp_path: Path) -> None
     )
 
 
+def test_style_selection_is_independent_of_absolute_dataset_path(
+    tmp_path: Path,
+) -> None:
+    styles = ("regular", "loud")
+    roots = (tmp_path / "mac" / "EARS", tmp_path / "windows" / "EARS")
+    for root in roots:
+        for speaker in ("p001", "p002", "p003", "p004"):
+            directory = root / speaker
+            directory.mkdir(parents=True)
+            for sentence in ("01", "02", "03"):
+                for style in styles:
+                    (directory / f"sentences_{sentence}_{style}.wav").touch()
+
+    def selected(root: Path) -> list[tuple[str, str, str, str]]:
+        config = SimpleNamespace(
+            ears_root=root,
+            seed=2026,
+            sigma_intelligibility=SimpleNamespace(
+                speech_styles=styles,
+                pairs_per_style=2,
+            ),
+        )
+        return [
+            (
+                pair.target.speaker_id,
+                pair.interferer.speaker_id,
+                pair.target.path.relative_to(root).as_posix(),
+                pair.interferer.path.relative_to(root).as_posix(),
+            )
+            for pair in select_ears_style_pairs(config)
+        ]
+
+    assert selected(roots[0]) == selected(roots[1])
+
+
 def test_head_angle_grid_uses_two_degree_spacing_and_keeps_boundaries() -> None:
     grid = _head_angle_grid(30.0, 2.0)
 

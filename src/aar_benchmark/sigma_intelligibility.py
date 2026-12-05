@@ -73,11 +73,26 @@ class _ProgressBar:
         )
 
 
-def _stable_order(paths: list[Path], seed: int, label: str) -> list[Path]:
+def _stable_order(
+    paths: list[Path],
+    seed: int,
+    label: str,
+    root: Path | None = None,
+) -> list[Path]:
+    """Return a deterministic order independent of the dataset location."""
+
+    def stable_name(path: Path) -> str:
+        if root is None:
+            return path.as_posix()
+        try:
+            return path.relative_to(root).as_posix()
+        except ValueError as error:
+            raise ValueError(f"selection path is outside the configured root: {path}") from error
+
     return sorted(
         paths,
         key=lambda path: hashlib.sha256(
-            f"{seed}:{label}:{path.as_posix()}".encode()
+            f"{seed}:{label}:{stable_name(path)}".encode()
         ).digest(),
     )
 
@@ -135,12 +150,14 @@ def select_ears_style_pairs(
                 grouped[target_speaker],
                 config.seed,
                 f"{selection_namespace}:{style}:{pair_index}:target",
+                config.ears_root,
             )[0]
             target_identity = _sentence_identity(target_path, style)
             interferer_candidates = _stable_order(
                 grouped[interferer_speaker],
                 config.seed,
                 f"{selection_namespace}:{style}:{pair_index}:interferer",
+                config.ears_root,
             )
             interferer_path = next(
                 (

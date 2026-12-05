@@ -375,10 +375,8 @@ definitive run.
 - [x] Exclude HASQI. Its standard hearing-loss workflow introduces a
   fitting-dependent reference and would confound the isolated contribution of
   AAR reinforcement with the selected prescription.
-- [x] Use a prespecified representative subgrid rather than the complete factorial grid
-  or over prespecified representative and boundary conditions. This decision
-  must be made before inspecting definitive test results because the metrics
-  are computationally expensive.
+- [x] Use a prespecified representative subgrid rather than the complete
+  factorial grid because HASPI is computationally expensive.
 - [x] Add validation tests covering identical reference/processed signals,
   deterministic repeated execution, channel exchange and controlled
   degradation before launching the server run.
@@ -387,6 +385,34 @@ definitive run.
   source separation and delay as explicit fields.
 - [ ] Update figures and manuscript language so MBSTOI and HASPI are
   presented as model predictions rather than listening-test outcomes.
+
+### Expanded definitive campaign
+
+- [x] Make deterministic EARS sentence selection depend only on paths relative
+  to the configured corpus root. Mac, Windows and server installations must
+  produce identical manifests from the same seed and corpus version.
+- [ ] Add a `fixed_dyads` selection mode. Select approximately 30
+  speaker-disjoint target/interferer dyads once, then evaluate every dyad in
+  each of the seven EARS production styles instead of selecting unrelated
+  speakers independently inside each style.
+- [ ] Treat speaker dyad as the independent sampling unit. Average repeated
+  styles within dyad before inference or use a dyad-cluster bootstrap; do not
+  count the seven style observations as seven independent speech pairs.
+- [ ] Freeze separate validation and test speaker manifests. The definitive
+  test dyads must exclude every speaker used to validate the sigma policy or
+  choose implementation thresholds.
+- [ ] Create a versioned definitive YAML configuration with the full EARS root,
+  all verified MMHR-HRIR HATS/microphone configurations, the frozen sigma
+  policy, approximately 30 test dyads, and the prespecified HASPI subgrid.
+- [ ] Use a new run identifier such as `jaes_definitive_001`. Preserve
+  `jaes_pilot_001` as implementation evidence and never merge pilot and
+  definitive metric tables.
+- [ ] Generate and compare the Mac and Windows pair manifests before starting
+  expensive processing. Require identical relative paths, speaker IDs,
+  sentence IDs, styles and pair IDs.
+- [ ] Estimate the definitive MBSTOI and HASPI call counts from the frozen
+  configuration, verify available storage and wall-clock time, then launch the
+  resumable server campaign.
 
 ## Open Decisions
 
