@@ -10,7 +10,12 @@ import soundfile as sf
 import yaml
 
 from aar_benchmark.config import load_config
-from aar_benchmark.figures import generate_figures
+from aar_benchmark.figures import (
+    _haspi_frames,
+    _plot_haspi_control_delay,
+    _plot_haspi_separator_benefit,
+    generate_figures,
+)
 from aar_benchmark.pipeline import (
     build_oracle_report,
     build_report,
@@ -51,6 +56,72 @@ def _write_sofa(path: Path, sample_rate: int) -> None:
         handle.create_dataset("Data.IR", data=impulses)
         handle.create_dataset("Data.SamplingRate", data=np.array([sample_rate], dtype=float))
         handle.create_dataset("SourcePosition", data=positions)
+
+
+def test_haspi_figures_use_pair_scores_and_keep_audiograms_separate(
+    tmp_path: Path,
+) -> None:
+    run_dir = tmp_path / "run"
+    metrics_dir = run_dir / "metrics"
+    metrics_dir.mkdir(parents=True)
+    profiles = ("NH", "N1", "N3", "N5", "S1", "S2")
+    separator_rows: list[dict[str, object]] = []
+    control_rows: list[dict[str, object]] = []
+    for pair_index in range(3):
+        for profile_index, profile in enumerate(profiles):
+            for separation in (30.0, 60.0, 90.0):
+                for sdr in (float("inf"), 20.0, 10.0, 0.0):
+                    separator_rows.append(
+                        {
+                            "pair_id": f"pair_{pair_index}",
+                            "hrir_configuration": "KEMAR / ears",
+                            "audiogram": profile,
+                            "source_separation_deg": separation,
+                            "separator_sdr_db": sdr,
+                            "haspi_gain_over_unprocessed_mean": (
+                                0.02 * pair_index
+                                + 0.001 * separation
+                                - 0.005 * profile_index
+                                - (0.0 if np.isinf(sdr) else 0.001 * (20.0 - sdr))
+                            ),
+                        }
+                    )
+                for velocity in (30.0, 60.0, 120.0):
+                    for delay in (0.0, 20.0, 40.0):
+                        control_rows.append(
+                            {
+                                "pair_id": f"pair_{pair_index}",
+                                "hrir_configuration": "KEMAR / ears",
+                                "audiogram": profile,
+                                "source_separation_deg": separation,
+                                "angular_velocity_deg_s": velocity,
+                                "control_delay_ms": delay,
+                                "haspi_loss_vs_ideal_mean": (
+                                    0.001 * pair_index
+                                    + 0.00002 * velocity * delay
+                                    + 0.001 * profile_index
+                                ),
+                            }
+                        )
+    pd.DataFrame(separator_rows).to_csv(
+        metrics_dir / "haspi_separator_pair_scores.csv", index=False
+    )
+    pd.DataFrame(control_rows).to_csv(
+        metrics_dir / "haspi_control_pair_scores.csv", index=False
+    )
+
+    frames = _haspi_frames(run_dir)
+    assert set(frames) == {"control", "separator"}
+    separator_figure = _plot_haspi_separator_benefit(
+        frames["separator"], "KEMAR / ears"
+    )
+    control_figure = _plot_haspi_control_delay(frames["control"], "KEMAR / ears")
+    separator_path = tmp_path / "separator.png"
+    control_path = tmp_path / "control.png"
+    separator_figure.savefig(separator_path)
+    control_figure.savefig(control_path)
+    assert separator_path.stat().st_size > 1000
+    assert control_path.stat().st_size > 1000
 
 
 def _write_config(path: Path, ears: Path, sofa: Path, output: Path, sample_rate: int) -> None:

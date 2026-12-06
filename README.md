@@ -484,6 +484,8 @@ metrics/separator_sdr_summary.csv
 metrics/system_requirements_pairs.csv
 figures/control_path_mbstoi_<hats-microphone>.{png,pdf}
 figures/separator_sdr_mbstoi_<hats-microphone>.{png,pdf}
+figures/haspi_separator_benefit_<hats-microphone>.{png,pdf}
+figures/haspi_control_delay_<hats-microphone>.{png,pdf}
 system_requirements_summary.json
 system_requirements_results.md
 ```
@@ -636,6 +638,10 @@ The command adapts to both pipeline phases:
   `oracle_tolerance_curves` and `oracle_tolerance_heatmap`;
 - after one or more `run-separator` calls, it additionally creates
   `separator_system_comparison` and `separator_diagnostics`.
+- after `haspi-requirements`, it creates a six-audiogram separator-benefit
+  figure and a spatial-mean control-delay figure for every available
+  HATS/microphone configuration. Confidence intervals are estimated across
+  speech pairs; audiograms remain separate conditions rather than repetitions.
 
 The spatial figures use scene-center position on the horizontal axis and
 source separation as panels so distinct geometries are not collapsed into a

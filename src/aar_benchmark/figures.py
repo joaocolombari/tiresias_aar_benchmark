@@ -687,6 +687,178 @@ def _requirement_frames(run_dir: Path) -> tuple[pd.DataFrame, pd.DataFrame] | No
     return pd.read_csv(control_path), pd.read_csv(leakage_path)
 
 
+def _haspi_frames(run_dir: Path) -> dict[str, pd.DataFrame]:
+    metrics_dir = run_dir / "metrics"
+    paths = {
+        "control": metrics_dir / "haspi_control_pair_scores.csv",
+        "separator": metrics_dir / "haspi_separator_pair_scores.csv",
+    }
+    return {
+        kind: pd.read_csv(path)
+        for kind, path in paths.items()
+        if path.is_file()
+    }
+
+
+def _audiogram_order(frame: pd.DataFrame) -> list[str]:
+    preferred = ["NH", "N1", "N2", "N3", "N4", "N5", "N6", "N7", "S1", "S2", "S3"]
+    present = {str(value) for value in frame["audiogram"].dropna().unique()}
+    return [value for value in preferred if value in present] + sorted(
+        present - set(preferred)
+    )
+
+
+def _plot_haspi_separator_benefit(frame: pd.DataFrame, label: str) -> plt.Figure:
+    subset = frame.loc[frame["hrir_configuration"] == label].copy()
+    profiles = _audiogram_order(subset)
+    if not profiles:
+        raise ValueError(f"no HASPI audiograms found for {label}")
+    sdr_values = sorted(subset["separator_sdr_db"].unique(), key=_leakage_sort_key)
+    sdr_labels = [_leakage_label(value) for value in sdr_values]
+    subset["separator_sdr_label"] = pd.Categorical(
+        subset["separator_sdr_db"].map(_leakage_label),
+        categories=sdr_labels,
+        ordered=True,
+    )
+    palette = dict(
+        zip(sdr_labels, sns.color_palette("viridis", len(sdr_labels)), strict=True)
+    )
+    columns = min(3, len(profiles))
+    rows = math.ceil(len(profiles) / columns)
+    fig, axes = plt.subplots(
+        rows,
+        columns,
+        figsize=(4.0 * columns, 3.25 * rows + 0.65),
+        sharex=True,
+        sharey=True,
+        constrained_layout=False,
+        squeeze=False,
+    )
+    legend_handles = None
+    legend_labels = None
+    separations = sorted(subset["source_separation_deg"].unique())
+    for axis, profile in zip(axes.flat, profiles, strict=False):
+        profile_frame = subset.loc[subset["audiogram"] == profile]
+        sns.lineplot(
+            data=profile_frame,
+            x="source_separation_deg",
+            y="haspi_gain_over_unprocessed_mean",
+            hue="separator_sdr_label",
+            hue_order=sdr_labels,
+            palette=palette,
+            marker="o",
+            estimator="mean",
+            errorbar=("ci", 95),
+            err_style="band",
+            ax=axis,
+        )
+        axis.axhline(0.0, color="0.35", linewidth=0.8, linestyle="--")
+        axis.set_title(profile, loc="left", fontweight="bold")
+        axis.set_xlabel("Source separation (deg)")
+        axis.set_ylabel("HASPI gain over unprocessed")
+        axis.set_xticks(separations)
+        if legend_handles is None:
+            legend_handles, legend_labels = axis.get_legend_handles_labels()
+        legend = axis.get_legend()
+        if legend is not None:
+            legend.remove()
+    for axis in axes.flat[len(profiles):]:
+        axis.set_visible(False)
+    if legend_handles and legend_labels:
+        fig.legend(
+            legend_handles,
+            legend_labels,
+            title="Separator SDR",
+            loc="center left",
+            bbox_to_anchor=(0.885, 0.5),
+            ncol=1,
+            frameon=False,
+        )
+    fig.suptitle(
+        f"Hearing-loss-aware separator benefit | {label}",
+        fontsize=11,
+        fontweight="bold",
+        y=0.985,
+    )
+    fig.tight_layout(rect=(0.0, 0.0, 0.87, 0.94))
+    return fig
+
+
+def _plot_haspi_control_delay(frame: pd.DataFrame, label: str) -> plt.Figure:
+    subset = frame.loc[frame["hrir_configuration"] == label].copy()
+    profiles = _audiogram_order(subset)
+    velocities = sorted(subset["angular_velocity_deg_s"].unique())
+    group_columns = [
+        "pair_id",
+        "audiogram",
+        "angular_velocity_deg_s",
+        "control_delay_ms",
+    ]
+    spatial_mean = subset.groupby(group_columns, as_index=False)[
+        "haspi_loss_vs_ideal_mean"
+    ].mean()
+    palette = dict(
+        zip(profiles, sns.color_palette("colorblind", len(profiles)), strict=True)
+    )
+    fig, axes = plt.subplots(
+        1,
+        len(velocities),
+        figsize=(3.8 * len(velocities) + 0.8, 4.25),
+        sharex=True,
+        sharey=True,
+        constrained_layout=False,
+        squeeze=False,
+    )
+    legend_handles = None
+    legend_labels = None
+    delays = sorted(spatial_mean["control_delay_ms"].unique())
+    for axis, velocity in zip(axes.flat, velocities, strict=True):
+        velocity_frame = spatial_mean.loc[
+            np.isclose(spatial_mean["angular_velocity_deg_s"], velocity)
+        ]
+        sns.lineplot(
+            data=velocity_frame,
+            x="control_delay_ms",
+            y="haspi_loss_vs_ideal_mean",
+            hue="audiogram",
+            hue_order=profiles,
+            palette=palette,
+            marker="o",
+            estimator="mean",
+            errorbar=("ci", 95),
+            err_style="band",
+            ax=axis,
+        )
+        axis.axhline(0.0, color="0.35", linewidth=0.8, linestyle="--")
+        axis.set_title(f"{velocity:g} deg/s", loc="left", fontweight="bold")
+        axis.set_xlabel("Control delay (ms)")
+        axis.set_ylabel("Spatial-mean HASPI loss vs. ORACLE0")
+        axis.set_xticks(delays)
+        if legend_handles is None:
+            legend_handles, legend_labels = axis.get_legend_handles_labels()
+        legend = axis.get_legend()
+        if legend is not None:
+            legend.remove()
+    if legend_handles and legend_labels:
+        fig.legend(
+            legend_handles,
+            legend_labels,
+            title="Audiogram",
+            loc="center left",
+            bbox_to_anchor=(0.885, 0.5),
+            ncol=1,
+            frameon=False,
+        )
+    fig.suptitle(
+        f"Hearing-loss-aware control-delay sensitivity | {label}",
+        fontsize=11,
+        fontweight="bold",
+        y=0.985,
+    )
+    fig.tight_layout(rect=(0.0, 0.0, 0.87, 0.91))
+    return fig
+
+
 def _plot_control_path_mbstoi(frame: pd.DataFrame, label: str) -> plt.Figure:
     subset = frame.loc[frame["hrir_configuration"] == label].copy()
     velocities = sorted(subset["angular_velocity_deg_s"].unique())
@@ -937,6 +1109,35 @@ def generate_figures(
                 _save(
                     _plot_separator_sdr_mbstoi(leakage, label),
                     figures_dir / f"separator_sdr_mbstoi_{slug}",
+                    normalized_formats,
+                    overwrite,
+                )
+            )
+
+    haspi_frames = _haspi_frames(run_dir)
+    haspi_configurations = sorted(
+        {
+            str(value)
+            for frame in haspi_frames.values()
+            for value in frame["hrir_configuration"].dropna().unique()
+        }
+    )
+    for label in haspi_configurations:
+        slug = _configuration_slug(label)
+        if "separator" in haspi_frames:
+            outputs.extend(
+                _save(
+                    _plot_haspi_separator_benefit(haspi_frames["separator"], label),
+                    figures_dir / f"haspi_separator_benefit_{slug}",
+                    normalized_formats,
+                    overwrite,
+                )
+            )
+        if "control" in haspi_frames:
+            outputs.extend(
+                _save(
+                    _plot_haspi_control_delay(haspi_frames["control"], label),
+                    figures_dir / f"haspi_control_delay_{slug}",
                     normalized_formats,
                     overwrite,
                 )
