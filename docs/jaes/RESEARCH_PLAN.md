@@ -322,6 +322,17 @@ signals differ only through the AAR source-reinforcement pipeline. Presentation
 level and the selected Bisgaard standard audiograms must be frozen before the
 definitive run.
 
+The HASPI requirement analysis does not compare source separations using a
+fixed attention width. For every separation, sigma is selected by the frozen
+circular analytical policy before the output signals are rendered. In the
+pilot, separations of 30, 60, 90, 120 and 180 degrees used sigma values of
+11.99, 23.99, 35.98, 47.98 and 59.41 degrees, respectively. Consequently, the
+HASPI curves evaluate whether this adaptive geometric policy remains useful
+across source configurations; they are not an independent search for sigma.
+The relatively small variation with source separation is therefore expected.
+Residual differences arise from the KEMAR HRIRs, binaural acoustic cues and
+the nonlinear auditory and intelligibility stages of HASPI.
+
 ## Definitive-Campaign TODO
 
 ### Multi-HATS and microphone configurations
