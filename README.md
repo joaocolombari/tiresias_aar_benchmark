@@ -81,14 +81,52 @@ The `campaign` command runs or resumes all currently integrated stages:
 6. Phase B evaluation of every supplied real-separator output directory;
 7. figures and consolidated reports.
 
-On the Windows server, a complete pilot including two real separators can be
+On the Windows server, the complete pilot without real-separator estimates is
 started with one PowerShell command:
 
 ```powershell
 python -m aar_benchmark campaign `
   --config configs/pilot.yaml `
   --run-id jaes_pilot_001 `
-  --data smoke `
+  --workers 8 `
+  --log-file outputs\logs\jaes_pilot_001.log
+```
+
+When the configured data are absent, the command asks whether to download the
+six-speaker smoke bundle, download the full EARS/MMHR-HRIR bundle, or use
+existing custom paths. If the configured paths already work, no question is
+asked. After the choice, the same command executes every enabled oracle,
+sigma, MBSTOI, HASPI, report and figure stage. It is resumable and safe to run
+again with the same `run-id`.
+
+For the full database, use the same command with `--data full` and a definitive
+configuration selecting all required HATS. For a non-interactive server with
+data already stored on another drive, supply the paths explicitly:
+
+```powershell
+python -m aar_benchmark campaign `
+  --config configs/pilot.yaml `
+  --run-id jaes_pilot_001 `
+  --data custom `
+  --ears-root F:\EARS `
+  --mmhr-root F:\MMHR-HRIR `
+  --workers 8 `
+  --log-file outputs\logs\jaes_pilot_001.log
+```
+
+`--mmhr-root` accepts either the directory containing the SOFA files or the
+primary SOFA file itself. Every HATS path in the configuration is redirected
+by filename to that directory. The versioned YAML is not modified.
+
+Real separators can be added later to the same run:
+
+```powershell
+python -m aar_benchmark campaign `
+  --config configs/pilot.yaml `
+  --run-id jaes_pilot_001 `
+  --data custom `
+  --ears-root F:\EARS `
+  --mmhr-root F:\MMHR-HRIR `
   --workers 8 `
   --separator STAT=D:\aar_estimates\statistical `
   --separator NN=D:\aar_estimates\neural `
@@ -102,8 +140,8 @@ contract described below. Until those estimates are available, omit both
 command later with the separator arguments reuses the prepared scenes and all
 pair/HATS checkpoints, then executes only the missing Phase B evaluations.
 
-`--data smoke` downloads the six-speaker local subset and KEMAR. Replace it
-with `--data full` to download the complete EARS/MMHR bundle, but note that the
+`--data smoke` downloads the six-speaker local subset and KEMAR. `--data full`
+downloads the complete EARS/MMHR bundle, but note that the
 scientific scope is still defined by the selected YAML file. A definitive
 multi-HATS campaign therefore needs its final configuration file rather than
 only changing the download option.
@@ -141,10 +179,13 @@ Downloads are resumable and existing speakers/files are skipped unless
 `facebookresearch/ears_dataset` GitHub releases; MMHR-HRIR comes from Zenodo
 record 3767044.
 
-`doctor` and `prepare` perform the same check automatically. In an interactive
-terminal, missing or incomplete data produce a prompt offering smoke, full or
-no download. In a non-interactive server job, the command fails with the
-missing-data report instead of waiting indefinitely for input.
+`campaign` performs the same check automatically. In an interactive terminal,
+missing or incomplete data produce the smoke/full/custom prompt described
+above. In a non-interactive server job, paths must be valid or supplied with
+`--ears-root` and `--mmhr-root`; the command fails before processing instead of
+waiting indefinitely for input. The lower-level `doctor`, `prepare` and
+`run-oracles` commands retain their simpler download prompt for debugging and
+manual use.
 
 The generated run contains deterministic, speaker-disjoint manifests,
 rendered binaural source images, mixtures, a spatial operating-envelope table

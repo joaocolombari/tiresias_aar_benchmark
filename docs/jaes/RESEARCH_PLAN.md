@@ -363,6 +363,29 @@ The separator HASPI figure places gain over `UNPROC` and loss relative to
 `ORACLE0` in the same figure for each audiogram. Controller-delay results remain
 in a separate figure because they isolate a different system path.
 
+## Future Work
+
+### Reverberant environments
+
+- [ ] Repeat the frozen target-centered pipeline with measured BRIR sets at
+  prespecified reverberation times and direct-to-reverberant ratios.
+- [ ] Keep anechoic MMHR-HRIR and reverberant BRIR results as separate domains;
+  do not pool them as statistical repetitions.
+- [ ] Test whether the analytical sigma policy, leakage tolerance and real-
+  separator ranking transfer from the anechoic reference to rooms.
+
+### Talker directivity
+
+- [ ] Add frequency-dependent human speech directivity as a separate source
+  model using a published, versioned directivity database.
+- [ ] Prespecify talker orientation relative to the listener and normalize the
+  directivity model to its frontal response before combining it with HRIRs or
+  BRIRs.
+- [ ] Evaluate frontal, oblique and lateral talker orientations without
+  silently mixing source directivity with HATS or separator effects.
+- [ ] Report the mismatch between the EARS speaker and the external directivity
+  pattern as a limitation; do not present the pattern as speaker specific.
+
 ## Definitive-Campaign TODO
 
 ### Multi-HATS and microphone configurations

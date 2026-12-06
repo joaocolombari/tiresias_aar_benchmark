@@ -136,9 +136,19 @@ def _parser() -> argparse.ArgumentParser:
     campaign.add_argument("--run-id", required=True)
     campaign.add_argument(
         "--data",
-        choices=("none", "smoke", "full"),
-        default="none",
-        help="download missing campaign data before running",
+        choices=("auto", "none", "smoke", "full", "custom"),
+        default="auto",
+        help="resolve campaign data; auto prompts only when configured data are missing",
+    )
+    campaign.add_argument(
+        "--ears-root",
+        type=Path,
+        help="existing EARS root for --data custom or non-interactive execution",
+    )
+    campaign.add_argument(
+        "--mmhr-root",
+        type=Path,
+        help="existing MMHR-HRIR directory or primary SOFA file",
     )
     campaign.add_argument(
         "--separator",
@@ -299,6 +309,8 @@ def main(argv: list[str] | None = None) -> None:
                 config,
                 args.run_id,
                 data_scope=args.data,
+                ears_root=args.ears_root,
+                mmhr_root=args.mmhr_root,
                 separators=separators,
                 restart=args.restart,
                 overwrite_separators=args.overwrite_separators,
