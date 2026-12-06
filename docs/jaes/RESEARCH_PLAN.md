@@ -108,10 +108,26 @@ than forcing equal counts across sparsely populated age groups.
 ### Spatial responses
 
 MMHR-HRIR is the primary spatial corpus. The main analysis uses its high
-azimuth resolution, multiple HATS and the B&K behind-the-ear microphone
-channels. The measured SOBRAC BRIRs may be retained as a secondary
+azimuth resolution and multiple HATS. Cross-HATS comparisons use intra-aural
+channels; B&K intra-aural and behind-the-ear channels form a separate
+within-HATS microphone-placement comparison. The measured SOBRAC BRIRs may be retained as a secondary
 out-of-distribution room condition, but are not mixed with the anechoic primary
 results.
+
+The dry EARS signals are modeled as point-source inputs with digitally
+controlled relative level. Source distance and the measurement loudspeaker's
+directional response are inherited from MMHR-HRIR. The benchmark does not add
+a separate human-mouth directivity model. This keeps the primary factors to
+source geometry, HATS, microphone placement and separator behavior. A later
+sensitivity study may add talker orientation with a published speech
+directivity database, but it must be reported as a distinct factor rather than
+silently folded into the HRIR rendering.
+
+The primary MMHR-HRIR analysis is an anechoic spatial reference. Generalization
+to rooms will be tested later by repeating the frozen pipeline with measured
+BRIR sets at controlled reverberation conditions. Relative input SIR is held at
+0 dB in the pilot and should be expanded to -5, 0 and +5 dB in the definitive
+campaign.
 
 ## Geometry And Sigma
 
@@ -165,9 +181,9 @@ Gaussian dB-domain gain, mirrored interferer average and chosen angular
 interval. Experiment I validates this circular analytical policy with rendered
 speech instead of estimating an unrelated optimum for every separation.
 
-The validation uses three speaker-disjoint sentence pairs from each of the
-seven lexical EARS production styles: regular, loud, whisper, slow, fast, low
-pitch and high pitch. The controller stage evaluates sigma from 2 to 90 degrees
+The reduced validation uses three speaker-disjoint dyads. Each dyad is repeated
+in all seven lexical EARS production styles: regular, loud, whisper, slow,
+fast, low pitch and high pitch. The controller stage evaluates sigma from 2 to 90 degrees
 in 2-degree steps. MBSTOI uses a coarse-to-fine search: a 4-degree sigma grid
 followed by 2-degree refinement within 4 degrees of the coarse winner. The
 interferer is evaluated on both sides and head orientation spans minus
@@ -176,34 +192,37 @@ perfect, zero-delay source estimates is compared with the clean binaural
 target using MBSTOI.
 
 Mirrored interferers are averaged at each angle, after which the MBSTOI curve
-is integrated by the trapezoidal rule and normalized by angular width. This
-produces one score per `pair_id`, sigma, separation and HATS. A deterministic
-bootstrap over the 21 pair-level analysis units gives a 95% confidence interval. A sigma is
+is integrated by the trapezoidal rule and normalized by angular width. The
+same fixed speaker dyads are repeated across all configured speech-production
+styles. Styles are averaged within dyad before inference, producing one score
+per independent dyad, sigma, separation and HATS. A deterministic bootstrap
+over dyads gives a 95% confidence interval. A sigma is
 practically equivalent to the winner when its mean differs by at most 0.01 and
 their confidence intervals overlap. The policy is selected on validation data
 and later reported on held-out speakers, HATS, microphone configurations and
 real separators. Control/source-estimate delay remains excluded from
 Experiment I so geometric width and temporal alignment are not conflated.
 
-An automatic convergence audit uses three pairs drawn from different speech
-styles at 60-degree source separation. It restores the exhaustive 2-degree
+An automatic convergence audit uses the same three complete dyads, including
+all within-dyad styles, at 60-degree source separation. It restores the exhaustive 2-degree
 sigma and head-angle grids and compares their winner with the adaptive search.
 The adaptive search is accepted when the exhaustive MBSTOI penalty at its
 selected sigma is no greater than 0.005.
 
-The operating-envelope analysis varies scene center and source separation as
-independent factors. With head forward fixed at zero degrees, a geometry is
-defined by
+The primary operating-envelope analysis is target centered. The intended
+source is assigned before rendering and placed at zero degrees relative to the
+head; the interferer is placed at plus or minus the tested separation. Head
+alignment is therefore a prespecified system condition, not a post-hoc rule for
+inferring which source was intended. The scientific claim is conditional:
+given that the listener orients toward the intended source, the model controls
+its reinforcement. The benchmark does not claim to infer auditory intent from
+orientation alone.
 
-```text
-source_A = scene_center - separation / 2
-source_B = scene_center + separation / 2
-```
-
-Only geometries inside the configured azimuth range are retained. The source
-nearest head forward is the target; both target assignments are retained for
-symmetric angular ties. This exposes centered, lateral and asymmetric source
-pairs without confounding absolute position with separation.
+Rotating the complete target-aligned geometry around the HATS would only change
+the coordinate origin. The useful spatial factors are therefore source
+separation, interferer side, HATS and microphone placement. Head-target
+misalignment and transitions between intended sources are robustness
+conditions and remain outside the primary sigma and leakage experiments.
 
 For the perfect scalar-gain controller, `delta_tir_db` equals target gain minus
 interferer gain. It is therefore the geometry-dependent selectivity of the
@@ -212,8 +231,8 @@ microphone comparisons use input TIR and absolute output TIR, including
 left/right, better-ear and worse-ear values. Real-separator comparisons add
 the effects of spatially dependent separation errors.
 
-The executable pilot uses scene centers from -60 to +60 degrees in 10-degree
-steps; separations from 10 to 180 degrees in 10-degree steps; and sigma values
+The executable pilot uses separations from 10 to 180 degrees in 10-degree
+steps and sigma values
 from 2 to 90 degrees in 2-degree steps. The two-degree sigma grid matches the
 azimuth resolution of the primary MMHR-HRIR corpus. At 180 degrees, plus and
 minus 180 degrees are the same circular rear direction and are evaluated once.
@@ -230,7 +249,7 @@ Sigma selection is evaluated in two stages:
 A simple linear or piecewise policy is preferred over an unconstrained lookup
 if its validation performance is comparable.
 
-## Control-Path Delay And Separator-SDR Surface
+## Control-Path Delay And Nominal-Leakage Surface
 
 The paper-facing temporal analysis delays only the head orientation used to
 calculate attention gains. Source estimates remain perfectly separated and
@@ -246,14 +265,22 @@ relative to otherwise identical instantaneous control. Component-energy TIR
 is retained as a mechanistic secondary measure.
 
 Separator quality is evaluated independently with both delays fixed at zero.
-Symmetric cross-source leakage spans ideal separation and finite separator SDR
-values from 40 to 0 dB. For every source separation, the target is head aligned
+Symmetric cross-source leakage spans ideal separation and finite nominal
+cross-source leakage SDR values from 40 to 0 dB. This parameter is the imposed
+ratio in the controlled mixing model, not the measured output SDR of a real
+separator. It isolates symmetric cross-talk only and does not represent target
+suppression, uncorrelated artifacts, spectral or phase distortion, source
+swaps, or algorithmic delay. Real separators are therefore evaluated with
+separate diagnostics for target retention, leakage, distortion and delay, as
+well as end-to-end intelligibility. For every source separation, the target is head aligned
 and sigma follows the frozen circular analytical policy. MBSTOI loss relative to ideal
 separation quantifies distance from the oracle, while MBSTOI gain over the
 unprocessed scene establishes whether enhancement remains useful.
 
-This surface uses three pairs from each of the seven EARS production styles.
-The local pilot reuses the 21 sigma-validation pairs because its reduced EARS
+This surface uses the same number of fixed speaker dyads as the sigma-policy
+experiment. Each dyad is evaluated in all seven EARS production styles, which
+are treated as repeated conditions and averaged within dyad before bootstrap.
+The local pilot reuses the three sigma-validation dyads because its reduced EARS
 subset has no second speaker-disjoint sample spanning every style. The full
 campaign uses `speaker_disjoint` selection. A coarse pass evaluates ideal
 separation and a sparse finite-SDR grid. Independently for each source
@@ -262,14 +289,13 @@ the largest mean MBSTOI-loss slope and evaluates only the configured SDR values
 inside that interval. Both passes contribute to the same pair-level table and
 preserve identical geometry, signals and HATS conditions.
 
-The currently downloaded subset provides six speakers and 12 speaker dyads
-across those 21 style-conditioned recordings. It is therefore a repeated-
-measures implementation pilot. Paper-facing uncertainty and separator
-conclusions use the full speaker-disjoint campaign rather than interpreting
-the local recordings as 21 independent speakers.
+The reduced pipeline uses six speakers forming three fixed dyads, each repeated
+across seven styles. It is therefore a three-unit implementation pilot rather
+than a 21-pair inferential sample. Paper-facing uncertainty and separator
+conclusions use the larger speaker-disjoint campaign.
 
-Interferer sides are averaged within speech pair before deterministic bootstrap
-over `pair_id` in the speaker-disjoint campaign. HATS and microphone
+Interferer sides and speech styles are averaged within fixed speaker dyad before
+deterministic dyad-level bootstrap. HATS and microphone
 configurations are never treated as statistical repetitions and are reported
 separately. Real separators are later placed against the controlled SDR surface
 using their measured leakage, target retention and final AAR output.
@@ -333,6 +359,10 @@ The relatively small variation with source separation is therefore expected.
 Residual differences arise from the KEMAR HRIRs, binaural acoustic cues and
 the nonlinear auditory and intelligibility stages of HASPI.
 
+The separator HASPI figure places gain over `UNPROC` and loss relative to
+`ORACLE0` in the same figure for each audiogram. Controller-delay results remain
+in a separate figure because they isolate a different system path.
+
 ## Definitive-Campaign TODO
 
 ### Multi-HATS and microphone configurations
@@ -345,14 +375,16 @@ the nonlinear auditory and intelligibility stages of HASPI.
 - [ ] Identify the B&K ear-channel pair and every valid left/right BTE pair from
   SOFA metadata or the MMHR-HRIR documentation. Receiver indices must not be
   inferred from array order alone.
-- [ ] Add a definitive configuration containing KEMAR ears, HEAD acoustics
-  ears, DADEC ears, B&K ears and at least one representative B&K BTE pair.
+- [ ] Add a definitive cross-HATS configuration using intra-aural channels for
+  KEMAR, HEAD acoustics, DADEC and B&K. Analyze B&K ears versus a representative
+  B&K BTE pair separately so microphone placement is changed while the HATS is
+  held fixed.
 - [ ] Add a preflight report that confirms receiver count, selected indices,
   sample rate, nearest requested source directions and left/right orientation
   before expensive processing starts.
 - [ ] Run a short polarity and lateralization sanity check for every receiver
   pair before launching the full campaign.
-- [ ] Run the frozen sigma policy, control-delay analysis and separator-SDR
+- [ ] Run the frozen sigma policy, control-delay analysis and nominal-leakage
   analysis for every configured HATS/microphone condition. Report conditions
   separately; HATS and microphone configurations are not statistical
   repetitions.
@@ -402,16 +434,17 @@ the nonlinear auditory and intelligibility stages of HASPI.
 - [x] Make deterministic EARS sentence selection depend only on paths relative
   to the configured corpus root. Mac, Windows and server installations must
   produce identical manifests from the same seed and corpus version.
-- [ ] Add a `fixed_dyads` selection mode. Select approximately 30
-  speaker-disjoint target/interferer dyads once, then evaluate every dyad in
-  each of the seven EARS production styles instead of selecting unrelated
-  speakers independently inside each style.
-- [ ] Treat speaker dyad as the independent sampling unit. Average repeated
-  styles within dyad before inference or use a dyad-cluster bootstrap; do not
-  count the seven style observations as seven independent speech pairs.
+- [x] Select fixed speaker dyads once and repeat every dyad in each configured
+  EARS production style. The reduced pipeline uses three dyads; the definitive
+  configuration should increase this to approximately 30 dyads.
+- [x] Treat speaker dyad as the independent sampling unit. Average repeated
+  styles within dyad before inference and use dyad-level bootstrap; do not
+  count the seven style observations as independent speech pairs.
 - [ ] Freeze separate validation and test speaker manifests. The definitive
   test dyads must exclude every speaker used to validate the sigma policy or
   choose implementation thresholds.
+- [ ] Increase the definitive configuration to approximately 30
+  speaker-disjoint target/interferer dyads.
 - [ ] Create a versioned definitive YAML configuration with the full EARS root,
   all verified MMHR-HRIR HATS/microphone configurations, the frozen sigma
   policy, approximately 30 test dyads, and the prespecified HASPI subgrid.

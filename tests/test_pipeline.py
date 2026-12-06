@@ -6,10 +6,11 @@ from pathlib import Path
 import h5py
 import numpy as np
 import pandas as pd
+import pytest
 import soundfile as sf
 import yaml
 
-from aar_benchmark.config import load_config
+from aar_benchmark.config import ConfigError, load_config
 from aar_benchmark.figures import (
     _haspi_frames,
     _plot_haspi_control_delay,
@@ -83,6 +84,9 @@ def test_haspi_figures_use_pair_scores_and_keep_audiograms_separate(
                                 + 0.001 * separation
                                 - 0.005 * profile_index
                                 - (0.0 if np.isinf(sdr) else 0.001 * (20.0 - sdr))
+                            ),
+                            "haspi_loss_vs_ideal_mean": (
+                                0.0 if np.isinf(sdr) else 0.002 * (20.0 - sdr)
                             ),
                         }
                     )
@@ -185,6 +189,19 @@ def _write_config(path: Path, ears: Path, sofa: Path, output: Path, sample_rate:
         },
     }
     path.write_text(yaml.safe_dump(payload, sort_keys=False), encoding="utf-8")
+
+
+def test_enabled_experiments_require_the_same_fixed_dyad_count(
+    tmp_path: Path,
+) -> None:
+    pilot_path = Path(__file__).parents[1] / "configs" / "pilot.yaml"
+    payload = yaml.safe_load(pilot_path.read_text(encoding="utf-8"))
+    payload["system_requirements"]["pairs_per_style"] = 2
+    config_path = tmp_path / "mismatched_dyads.yaml"
+    config_path.write_text(yaml.safe_dump(payload, sort_keys=False), encoding="utf-8")
+
+    with pytest.raises(ConfigError, match="same number of fixed speaker dyads"):
+        load_config(config_path)
 
 
 def test_complete_synthetic_pipeline(tmp_path: Path) -> None:

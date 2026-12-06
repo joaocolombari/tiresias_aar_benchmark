@@ -51,6 +51,12 @@ def test_style_selection_uses_requested_disjoint_speaker_pairs_per_class(
     assert [pair for pair in first] == [pair for pair in second]
     assert all(pair.target.speaker_id != pair.interferer.speaker_id for pair in first)
     assert all(pair.target.path.stem != pair.interferer.path.stem for pair in first)
+    assert len({pair.pair_id for pair in first}) == 3
+    for pair_id in {pair.pair_id for pair in first}:
+        repeated = [pair for pair in first if pair.pair_id == pair_id]
+        assert {pair.style for pair in repeated} == set(styles)
+        assert len({pair.target.speaker_id for pair in repeated}) == 1
+        assert len({pair.interferer.speaker_id for pair in repeated}) == 1
     for style in styles:
         speakers = {
             speaker
@@ -186,21 +192,26 @@ def test_coarse_grid_keeps_endpoints_fixed_and_geometric_candidates() -> None:
     assert 30.0 in candidates
 
 
-def test_convergence_pairs_are_stratified_across_styles(tmp_path: Path) -> None:
+def test_convergence_pairs_keep_complete_fixed_dyads(tmp_path: Path) -> None:
     pairs = [
         StylePair(
-            pair_id=f"{style}_{index:02d}",
+            pair_id=f"dyad_{index:02d}",
             style=style,
-            target=SpeechItem("target", "a", "validation", tmp_path / "a.wav"),
-            interferer=SpeechItem("interferer", "b", "validation", tmp_path / "b.wav"),
+            target=SpeechItem(
+                "target", f"a{index}", "validation", tmp_path / f"a_{style}.wav"
+            ),
+            interferer=SpeechItem(
+                "interferer", f"b{index}", "validation", tmp_path / f"b_{style}.wav"
+            ),
         )
         for style in ("regular", "loud", "whisper")
         for index in (1, 2)
     ]
 
-    selected = _select_convergence_pairs(pairs, 3)
+    selected = _select_convergence_pairs(pairs, 1)
 
-    assert [pair.style for pair in selected] == ["regular", "loud", "whisper"]
+    assert {pair.pair_id for pair in selected} == {"dyad_01"}
+    assert {pair.style for pair in selected} == {"regular", "loud", "whisper"}
 
 
 def test_intelligibility_ranking_is_order_invariant_and_marks_equivalence() -> None:
@@ -276,3 +287,30 @@ def test_angular_mbstoi_uses_normalized_trapezoidal_area() -> None:
     assert np.isclose(result.angular_mean_mbstoi, 0.6)
     assert np.isclose(result.angular_mean_mbstoi_unprocessed, 0.4)
     assert np.isclose(result.angular_mean_mbstoi_gain, 0.2)
+
+
+def test_speech_styles_are_averaged_within_fixed_dyad() -> None:
+    trials = pd.DataFrame(
+        [
+            {
+                "pair_id": "dyad_01",
+                "speech_style": style,
+                "hrir_configuration": "SYNTHETIC:ears",
+                "source_separation_deg": 40.0,
+                "sigma_deg": 20.0,
+                "head_yaw_deg": angle,
+                "mbstoi": score,
+                "mbstoi_unprocessed": 0.4,
+                "mbstoi_gain": score - 0.4,
+            }
+            for style, score in (("regular", 0.6), ("loud", 0.8))
+            for angle in (-20.0, 0.0, 20.0)
+        ]
+    )
+
+    result = _integrate_pair_scores(trials)
+
+    assert len(result) == 1
+    assert result.iloc[0].pair_id == "dyad_01"
+    assert result.iloc[0].speech_style_count == 2
+    assert np.isclose(result.iloc[0].angular_mean_mbstoi, 0.7)

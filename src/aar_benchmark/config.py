@@ -225,7 +225,7 @@ def load_config(path: str | Path) -> BenchmarkConfig:
         raise ConfigError("convergence separation must appear in source_separations_deg")
     if (
         convergence_pair_count < 1
-        or convergence_pair_count > pairs_per_style * len(speech_styles)
+        or convergence_pair_count > pairs_per_style
         or convergence_head_step <= 0
         or convergence_tolerance < 0
     ):
@@ -299,6 +299,17 @@ def load_config(path: str | Path) -> BenchmarkConfig:
         raise ConfigError(
             "system_requirements.pair_selection_mode must be reuse_sigma_validation or speaker_disjoint"
         )
+    if requirements_enabled and intelligibility_enabled:
+        if requirement_pairs != pairs_per_style:
+            raise ConfigError(
+                "sigma_intelligibility and system_requirements must use the same "
+                "number of fixed speaker dyads"
+            )
+        if requirement_styles != speech_styles:
+            raise ConfigError(
+                "sigma_intelligibility and system_requirements must use the same "
+                "speech-style repetitions"
+            )
     if not 0 < requirement_duration <= float(audio.get("segment_duration_s")):
         raise ConfigError("system-requirements duration must fit within the audio segment")
     if not requirement_separations or any(value <= 0 for value in requirement_separations):

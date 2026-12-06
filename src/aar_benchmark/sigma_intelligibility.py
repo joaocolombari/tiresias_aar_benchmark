@@ -110,7 +110,7 @@ def select_ears_style_pairs(
     selection_namespace: str = "sigma-validation",
     split: str = "validation",
 ) -> list[StylePair]:
-    """Select deterministic, speaker-disjoint sentence pairs within each style."""
+    """Select fixed speaker dyads repeated across the requested speech styles."""
     selected_styles = speech_styles or config.sigma_intelligibility.speech_styles
     selected_pairs = pairs_per_style or config.sigma_intelligibility.pairs_per_style
     by_style_and_speaker: dict[str, dict[str, list[Path]]] = {
@@ -125,27 +125,32 @@ def select_ears_style_pairs(
                 by_style_and_speaker[style].setdefault(speaker, []).append(path)
                 break
 
+    common_speakers = set.intersection(
+        *(set(grouped) for grouped in by_style_and_speaker.values())
+    )
+    common_speakers -= excluded_speakers or set()
+    speakers = _stable_order(
+        [Path(speaker) for speaker in common_speakers],
+        config.seed,
+        f"{selection_namespace}:dyad-speakers",
+    )
+    required_speakers = 2 * selected_pairs
+    if len(speakers) < required_speakers:
+        raise ValueError(
+            f"EARS subset needs {required_speakers} speakers with sentence material "
+            f"in every requested style; found {len(speakers)}"
+        )
+    dyads = [
+        (speakers[2 * index].name, speakers[2 * index + 1].name)
+        for index in range(selected_pairs)
+    ]
+
     pairs: list[StylePair] = []
+    prefix = "" if selection_namespace == "sigma-validation" else f"{selection_namespace}_"
     for style in selected_styles:
         grouped = by_style_and_speaker[style]
-        speakers = _stable_order(
-            [
-                Path(speaker)
-                for speaker in grouped
-                if speaker not in (excluded_speakers or set())
-            ],
-            config.seed,
-            f"{selection_namespace}:{style}:speakers",
-        )
-        required_speakers = 2 * selected_pairs
-        if len(speakers) < required_speakers:
-            raise ValueError(
-                f"EARS subset needs {required_speakers} speakers with sentence material "
-                f"for style {style}; found {len(speakers)}"
-            )
         for pair_index in range(selected_pairs):
-            target_speaker = speakers[2 * pair_index].name
-            interferer_speaker = speakers[2 * pair_index + 1].name
+            target_speaker, interferer_speaker = dyads[pair_index]
             target_path = _stable_order(
                 grouped[target_speaker],
                 config.seed,
@@ -167,20 +172,20 @@ def select_ears_style_pairs(
                 ),
                 interferer_candidates[0],
             )
-            prefix = "" if selection_namespace == "sigma-validation" else f"{selection_namespace}_"
-            pair_id = f"{prefix}{style}_{pair_index + 1:02d}"
+            pair_id = f"{prefix}dyad_{pair_index + 1:02d}"
+            item_prefix = f"{pair_id}_{style}"
             pairs.append(
                 StylePair(
                     pair_id=pair_id,
                     style=style,
                     target=SpeechItem(
-                        item_id=f"{pair_id}_{target_speaker}_target",
+                        item_id=f"{item_prefix}_{target_speaker}_target",
                         speaker_id=target_speaker,
                         split=split,
                         path=target_path,
                     ),
                     interferer=SpeechItem(
-                        item_id=f"{pair_id}_{interferer_speaker}_interferer",
+                        item_id=f"{item_prefix}_{interferer_speaker}_interferer",
                         speaker_id=interferer_speaker,
                         split=split,
                         path=interferer_path,
@@ -233,7 +238,6 @@ def _integrate_pair_scores(trials: pd.DataFrame) -> pd.DataFrame:
         trials.groupby(
             [
                 "pair_id",
-                "speech_style",
                 "hrir_configuration",
                 "source_separation_deg",
                 "sigma_deg",
@@ -245,11 +249,11 @@ def _integrate_pair_scores(trials: pd.DataFrame) -> pd.DataFrame:
             mbstoi=("mbstoi", "mean"),
             mbstoi_unprocessed=("mbstoi_unprocessed", "mean"),
             mbstoi_gain=("mbstoi_gain", "mean"),
+            speech_style_count=("speech_style", "nunique"),
         )
     )
     group_columns = [
         "pair_id",
-        "speech_style",
         "hrir_configuration",
         "source_separation_deg",
         "sigma_deg",
@@ -265,6 +269,7 @@ def _integrate_pair_scores(trials: pd.DataFrame) -> pd.DataFrame:
             {
                 **dict(zip(group_columns, keys, strict=True)),
                 "head_angle_count": len(angles),
+                "speech_style_count": int(ordered["speech_style_count"].max()),
                 "angular_mean_mbstoi": float(
                     trapezoid(ordered["mbstoi"].to_numpy(dtype=float), angles) / width
                 ),
@@ -316,7 +321,7 @@ def summarize_sigma_intelligibility(
                 lambda values: float(np.mean(values > 0)),
             ),
             speech_pair_count=("pair_id", "nunique"),
-            speech_style_count=("speech_style", "nunique"),
+            speech_style_count=("speech_style_count", "max"),
         )
     )
     ci_rows: list[dict[str, float]] = []
@@ -617,23 +622,9 @@ def _refined_candidate_map(
 def _select_convergence_pairs(
     pairs: list[StylePair], count: int
 ) -> list[StylePair]:
-    by_style: dict[str, list[StylePair]] = {}
-    for pair in pairs:
-        by_style.setdefault(pair.style, []).append(pair)
-    selected: list[StylePair] = []
-    pair_index = 0
-    while len(selected) < count:
-        added = False
-        for style_pairs in by_style.values():
-            if pair_index < len(style_pairs):
-                selected.append(style_pairs[pair_index])
-                added = True
-                if len(selected) == count:
-                    return selected
-        if not added:
-            break
-        pair_index += 1
-    return selected
+    dyad_ids = list(dict.fromkeys(pair.pair_id for pair in pairs))[:count]
+    selected_ids = set(dyad_ids)
+    return [pair for pair in pairs if pair.pair_id in selected_ids]
 
 
 def _evaluate_stage(
@@ -963,7 +954,8 @@ def run_sigma_intelligibility(
         "metric": "MBSTOI without a hearing-loss model",
         "speech_styles": list(config.sigma_intelligibility.speech_styles),
         "pairs_per_style": config.sigma_intelligibility.pairs_per_style,
-        "pair_level_analysis_unit_count": len(pairs),
+        "pair_level_analysis_unit_count": len({pair.pair_id for pair in pairs}),
+        "style_condition_count": len(pairs),
         "candidate_mode": config.sigma_intelligibility.candidate_mode,
         "coarse_sigma_step_deg": config.sigma_intelligibility.coarse_sigma_step_deg,
         "refinement_radius_deg": config.sigma_intelligibility.refinement_radius_deg,
@@ -971,7 +963,7 @@ def run_sigma_intelligibility(
         "head_angle_step_deg": config.sigma_intelligibility.head_angle_step_deg,
         "estimated_metric_calls": estimated_metric_calls,
         "angular_aggregation": "trapezoidal mean over [-separation/2, +separation/2]",
-        "uncertainty_unit": "pair_id",
+        "uncertainty_unit": "fixed speaker dyad; speech styles averaged within dyad",
         "bootstrap_samples": config.sigma_intelligibility.bootstrap_samples,
         "practical_equivalence_margin": config.sigma_intelligibility.practical_equivalence_margin,
         "checkpoint_directory": str(
@@ -987,8 +979,9 @@ def run_sigma_intelligibility(
     report = [
         "# Experiment I: Binaural Intelligibility Validation",
         "",
-        f"This validation uses {config.sigma_intelligibility.pairs_per_style} distinct-speaker sentence pairs from each",
-        "configured EARS speech-production style. MBSTOI is evaluated against the",
+        f"This validation uses {config.sigma_intelligibility.pairs_per_style} fixed speaker dyads repeated across each",
+        "configured EARS speech-production style. Styles are averaged within dyad before",
+        "bootstrap inference. MBSTOI is evaluated against the",
         "clean binaural target image under perfect, zero-delay source estimates.",
         "Scores are integrated over head angle before aggregation by pair. It predicts",
         "intelligibility and is not a listening test.",

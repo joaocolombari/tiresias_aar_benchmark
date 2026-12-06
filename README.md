@@ -212,10 +212,11 @@ Outputs are `metrics/sigma_physical_envelope.csv`,
 `sigma_experiment_results.md`.
 
 The pilot now adds a rendered-speech validation stage. It deterministically
-selects three speaker-disjoint sentence pairs for each of the seven lexical
+selects three speaker-disjoint dyads and repeats each dyad in the seven lexical
 EARS production styles available in the smoke subset: `regular`, `loud`,
-`whisper`, `slow`, `fast`, `lowpitch` and `highpitch`. This produces 21
-pair-level `pair_id` analysis units. Nonverbal, vegetative and melodic recordings are
+`whisper`, `slow`, `fast`, `lowpitch` and `highpitch`. This produces three
+independent dyad units and 21 within-dyad style conditions. Nonverbal,
+vegetative and melodic recordings are
 excluded because they do not provide a meaningful speech-intelligibility
 reference.
 
@@ -234,9 +235,9 @@ implementation.
 
 The two interferer sides are first averaged at each head angle. MBSTOI is then
 integrated over head angle with the trapezoidal rule and normalized by angular
-width, producing one angular-mean score per `pair_id`, separation, sigma and
+width, producing one angular-mean score per speaker dyad, separation, sigma and
 HATS configuration. Only then are pairs aggregated. A deterministic bootstrap
-over `pair_id` supplies the 95% confidence interval; angles and sides are never
+over dyads supplies the 95% confidence interval; styles, angles and sides are never
 treated as independent observations.
 
 The MBSTOI stage produces
@@ -251,9 +252,9 @@ the configurable 0.01 margin and its confidence interval overlaps that of the
 winner. This is predicted binaural intelligibility, not a human listening test. Temporal
 misalignment remains a separate experiment.
 
-The reduced search is audited automatically at 60 degrees using three
-speech-style-stratified pairs, every sigma in 2-degree steps and a 2-degree
-head-angle grid. The audit reports the exhaustive and adaptive winners and the
+The reduced search is audited automatically at 60 degrees using the same three
+dyads and all configured within-dyad styles, every sigma in 2-degree steps and
+a 2-degree head-angle grid. The audit reports the exhaustive and adaptive winners and the
 MBSTOI loss caused by the adaptive choice. It passes when that loss is no more
 than 0.005. This preserves the pair count used in the principal analysis while
 reducing redundant parameter evaluations by about 60%.
@@ -328,7 +329,8 @@ bundle before continuing. Repeating the same run intentionally requires
 `--overwrite`.
 
 The ready pilot crosses source-estimate delays from 0 to 50 ms in 5 ms steps
-with a dense leakage grid from ideal separation through 0 dB separator SDR.
+with a dense leakage grid from ideal separation through 0 dB nominal
+cross-source leakage SDR.
 This range concentrates resolution around the latency region that can inform a
 real separator requirement. The finite leakage settings use 2.5 or 5 dB
 spacing, with more resolution in the range where degradation is expected.
@@ -364,7 +366,7 @@ python -m aar_benchmark oracles-evaluate \
   --run-dir outputs/pilot_001
 ```
 
-### System requirements: control path and separator SDR
+### System requirements: control path and nominal cross-source leakage
 
 The paper-facing requirement analysis is run separately from the diagnostic
 source-estimate-delay oracle grid:
@@ -422,8 +424,8 @@ system benefit = MBSTOI(clean target, finite-SDR output)
                - MBSTOI(clean target, unprocessed scene).
 ```
 
-Interferers are rendered on both sides and averaged within each `pair_id`
-before uncertainty is estimated across speech pairs. Separate results are
+Interferers are rendered on both sides and styles are averaged within each
+fixed speaker dyad before uncertainty is estimated across dyads. Separate results are
 retained for every HATS/microphone configuration. Pair/HATS checkpoints allow
 the MBSTOI run to resume after interruption.
 
@@ -439,23 +441,22 @@ the scene.
 
 The checked-in pilot prespecifies a smaller HASPI grid to keep the auditory
 model tractable: source separations 30, 60, 90, 120 and 180 degrees; control
-delays 0, 20 and 40 ms; and separator SDR values ideal, 20, 10, 5 and 0 dB.
+delays 0, 20 and 40 ms; and nominal leakage SDR values ideal, 20, 10, 5 and 0 dB.
 This subset is configured in YAML rather than selected after inspecting HASPI
 results.
 
-The checked-in `pilot.yaml` uses the same three distinct-speaker pairs from
-each of the seven EARS speech styles used by sigma validation, for 21 `pair_id`
-analysis units. This `reuse_sigma_validation` mode is necessary for the local
+The checked-in `pilot.yaml` uses three fixed speaker dyads repeated across the
+seven EARS speech styles used by sigma validation. Styles are averaged within
+dyad, leaving three independent pilot units. This `reuse_sigma_validation` mode is necessary for the local
 subset because it has no second speaker-disjoint set spanning every style. A
 full EARS campaign should change `pair_selection_mode` to `speaker_disjoint`.
 The selected files and speaker identities are recorded in
 `metrics/system_requirements_pairs.csv`.
 
-In the currently downloaded subset, these 21 style-conditioned pairs contain
-six speakers and 12 distinct speaker dyads. They are repeated-measures material,
-not 21 independent speaker samples. Reports therefore label this configuration
-as a local pilot; its bootstrap interval is not the definitive population
-uncertainty.
+In the currently downloaded subset, the 21 style-conditioned observations come
+from six speakers arranged as three fixed dyads. Reports therefore label this
+configuration as a local pilot; its bootstrap interval is not the definitive
+population uncertainty.
 
 The `coarse` stage evaluates ideal separation and the configured sparse SDR
 grid. It already writes a complete preliminary surface. For each source
@@ -643,10 +644,11 @@ The command adapts to both pipeline phases:
   HATS/microphone configuration. Confidence intervals are estimated across
   speech pairs; audiograms remain separate conditions rather than repetitions.
 
-The spatial figures use scene-center position on the horizontal axis and
-source separation as panels so distinct geometries are not collapsed into a
-single target-angle point. The same code expands to every configured HATS,
-microphone pair and real separator. Figures are written under
+The legacy analytical spatial diagnostic uses scene-center position on the
+horizontal axis. The paper-facing sigma, leakage, MBSTOI and HASPI analyses are
+target centered: the intended source is fixed at zero degrees and the
+interferer is evaluated at both sides of each source separation. The same code
+expands to every configured HATS, microphone pair and real separator. Figures are written under
 `<run-dir>/figures/` and are protected against accidental replacement unless
 `--overwrite` is used.
 

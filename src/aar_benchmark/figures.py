@@ -724,58 +724,72 @@ def _plot_haspi_separator_benefit(frame: pd.DataFrame, label: str) -> plt.Figure
         zip(sdr_labels, sns.color_palette("viridis", len(sdr_labels)), strict=True)
     )
     columns = min(3, len(profiles))
-    rows = math.ceil(len(profiles) / columns)
+    block_rows = math.ceil(len(profiles) / columns)
+    metrics = (
+        ("haspi_gain_over_unprocessed_mean", "Gain over UNPROC"),
+        ("haspi_loss_vs_ideal_mean", "Loss vs. ORACLE0"),
+    )
     fig, axes = plt.subplots(
-        rows,
+        block_rows * len(metrics),
         columns,
-        figsize=(4.0 * columns, 3.25 * rows + 0.65),
+        figsize=(4.0 * columns, 2.75 * block_rows * len(metrics) + 0.9),
         sharex=True,
-        sharey=True,
         constrained_layout=False,
         squeeze=False,
     )
     legend_handles = None
     legend_labels = None
     separations = sorted(subset["source_separation_deg"].unique())
-    for axis, profile in zip(axes.flat, profiles, strict=False):
-        profile_frame = subset.loc[subset["audiogram"] == profile]
-        sns.lineplot(
-            data=profile_frame,
-            x="source_separation_deg",
-            y="haspi_gain_over_unprocessed_mean",
-            hue="separator_sdr_label",
-            hue_order=sdr_labels,
-            palette=palette,
-            marker="o",
-            estimator="mean",
-            errorbar=("ci", 95),
-            err_style="band",
-            ax=axis,
-        )
-        axis.axhline(0.0, color="0.35", linewidth=0.8, linestyle="--")
-        axis.set_title(profile, loc="left", fontweight="bold")
-        axis.set_xlabel("Source separation (deg)")
-        axis.set_ylabel("HASPI gain over unprocessed")
-        axis.set_xticks(separations)
-        if legend_handles is None:
-            legend_handles, legend_labels = axis.get_legend_handles_labels()
-        legend = axis.get_legend()
-        if legend is not None:
-            legend.remove()
-    for axis in axes.flat[len(profiles):]:
-        axis.set_visible(False)
+    for metric_index, (metric, metric_label) in enumerate(metrics):
+        metric_axes: list[plt.Axes] = []
+        for profile_index, profile in enumerate(profiles):
+            row = metric_index * block_rows + profile_index // columns
+            column = profile_index % columns
+            axis = axes[row, column]
+            metric_axes.append(axis)
+            profile_frame = subset.loc[subset["audiogram"] == profile]
+            sns.lineplot(
+                data=profile_frame,
+                x="source_separation_deg",
+                y=metric,
+                hue="separator_sdr_label",
+                hue_order=sdr_labels,
+                palette=palette,
+                marker="o",
+                estimator="mean",
+                errorbar=("ci", 95),
+                err_style="band",
+                ax=axis,
+            )
+            axis.axhline(0.0, color="0.35", linewidth=0.8, linestyle="--")
+            axis.set_title(profile, loc="left", fontweight="bold")
+            axis.set_xlabel("Source separation (deg)")
+            axis.set_ylabel(metric_label if column == 0 else "")
+            axis.set_xticks(separations)
+            if legend_handles is None:
+                legend_handles, legend_labels = axis.get_legend_handles_labels()
+            legend = axis.get_legend()
+            if legend is not None:
+                legend.remove()
+        lower = min(axis.get_ylim()[0] for axis in metric_axes)
+        upper = max(axis.get_ylim()[1] for axis in metric_axes)
+        for axis in metric_axes:
+            axis.set_ylim(lower, upper)
+        for profile_index in range(len(profiles), block_rows * columns):
+            row = metric_index * block_rows + profile_index // columns
+            axes[row, profile_index % columns].set_visible(False)
     if legend_handles and legend_labels:
         fig.legend(
             legend_handles,
             legend_labels,
-            title="Separator SDR",
+            title="Nominal leakage\nSDR",
             loc="center left",
             bbox_to_anchor=(0.885, 0.5),
             ncol=1,
             frameon=False,
         )
     fig.suptitle(
-        f"Hearing-loss-aware separator benefit | {label}",
+        f"Hearing-loss-aware separator outcomes | {label}",
         fontsize=11,
         fontweight="bold",
         y=0.985,
@@ -962,7 +976,7 @@ def _plot_separator_sdr_mbstoi(frame: pd.DataFrame, label: str) -> plt.Figure:
         ax=axes[0],
     )
     axes[0].set_title("(a) Distance from ideal separation", loc="left")
-    axes[0].set_xlabel("Separator SDR (dB)")
+    axes[0].set_xlabel("Nominal leakage SDR (dB)")
     axes[0].set_ylabel("Source separation (deg)")
     axes[0].grid(False)
     sns.lineplot(
@@ -979,7 +993,7 @@ def _plot_separator_sdr_mbstoi(frame: pd.DataFrame, label: str) -> plt.Figure:
     )
     axes[1].axhline(0.0, color="0.35", linewidth=0.8, linestyle="--")
     axes[1].set_title("(b) Benefit over unprocessed scene", loc="left")
-    axes[1].set_xlabel("Separator SDR (dB)")
+    axes[1].set_xlabel("Nominal leakage SDR (dB)")
     axes[1].set_ylabel("MBSTOI gain over unprocessed")
     axes[1].tick_params(axis="x", rotation=45)
     axes[1].legend(title="Separation (deg)", ncol=2)

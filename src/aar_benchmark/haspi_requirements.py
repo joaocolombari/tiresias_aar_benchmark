@@ -33,7 +33,7 @@ from .system_requirements import (
 
 LOGGER = logging.getLogger("aar_benchmark.haspi_requirements")
 AGGREGATIONS = ("left", "right", "mean", "better", "worse")
-CHECKPOINT_SCHEMA_VERSION = 1
+CHECKPOINT_SCHEMA_VERSION = 2
 ProgressFunction = Callable[[int], None]
 
 
@@ -518,7 +518,6 @@ def _consume_progress(queue: Any, progress: _ProgressBar) -> None:
 def _pair_average(frame: pd.DataFrame, condition_columns: list[str]) -> pd.DataFrame:
     group_columns = [
         "pair_id",
-        "speech_style",
         "hats",
         "microphone",
         "hrir_configuration",
@@ -536,7 +535,13 @@ def _pair_average(frame: pd.DataFrame, condition_columns: list[str]) -> pd.DataF
         and column != "interferer_side"
         and pd.api.types.is_numeric_dtype(frame[column])
     ]
-    return frame.groupby(group_columns, as_index=False, dropna=False)[numeric].mean()
+    averaged = frame.groupby(group_columns, as_index=False, dropna=False)[numeric].mean()
+    style_counts = (
+        frame.groupby(group_columns, as_index=False, dropna=False)["speech_style"]
+        .nunique()
+        .rename(columns={"speech_style": "speech_style_count"})
+    )
+    return averaged.merge(style_counts, on=group_columns, validate="one_to_one")
 
 
 def _summarize(

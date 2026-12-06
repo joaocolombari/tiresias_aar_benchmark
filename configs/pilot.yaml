@@ -52,6 +52,7 @@ spatial_envelope:
 sigma_intelligibility:
   enabled: true
   speech_styles: [regular, loud, whisper, slow, fast, lowpitch, highpitch]
+  # Three fixed speaker dyads; styles are repeated measures within each dyad.
   pairs_per_style: 3
   pair_selection_mode: reuse_sigma_validation
   head_angle_step_deg: 4
@@ -75,7 +76,7 @@ sigma_intelligibility:
 
 system_requirements:
   enabled: true
-  # Held-out system sample: 7 styles x 3 pairs, excluding sigma-validation speakers.
+  # Match the sigma experiment: three fixed dyads and seven within-dyad styles.
   speech_styles: [regular, loud, whisper, slow, fast, lowpitch, highpitch]
   pairs_per_style: 3
   evaluation_duration_s: 4.0
@@ -85,6 +86,8 @@ system_requirements:
   interferer_sides: [-1, 1]
   control_delays_ms: [0, 20, 40, 80, 120, 160, 200]
   angular_velocities_deg_s: [30, 60, 120]
+  # Values parameterize symmetric cross-source leakage; they are not measured
+  # output SDR values from a real separator.
   separator_sdr_candidate_mode: coarse_to_fine
   coarse_leakage_sdr_db: [.inf, 40, 30, 20, 10, 0]
   leakage_sdr_db: [.inf, 40, 35, 30, 27.5, 25, 22.5, 20, 17.5, 15, 12.5, 10, 7.5, 5, 2.5, 0]

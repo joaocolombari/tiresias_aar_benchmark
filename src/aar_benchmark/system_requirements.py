@@ -23,7 +23,7 @@ from .spatial import HrirDatabase, render_binaural, unique_mirrored_sides, wrap_
 
 
 EPS = 1e-12
-CHECKPOINT_SCHEMA_VERSION = 1
+CHECKPOINT_SCHEMA_VERSION = 2
 LOGGER = logging.getLogger("aar_benchmark.system_requirements")
 MbstoiFunction = Callable[[np.ndarray, np.ndarray, np.ndarray, np.ndarray, int, int], float]
 ProgressFunction = Callable[[int], None]
@@ -474,7 +474,6 @@ def _bootstrap_interval(values: np.ndarray, samples: int, seed: int) -> tuple[fl
 def _pair_average(frame: pd.DataFrame, condition_columns: list[str]) -> pd.DataFrame:
     group_columns = [
         "pair_id",
-        "speech_style",
         "hats",
         "microphone",
         "hrir_configuration",
@@ -488,7 +487,13 @@ def _pair_average(frame: pd.DataFrame, condition_columns: list[str]) -> pd.DataF
         if column not in group_columns and column != "interferer_side"
         and pd.api.types.is_numeric_dtype(frame[column])
     ]
-    return frame.groupby(group_columns, as_index=False, dropna=False)[numeric].mean()
+    averaged = frame.groupby(group_columns, as_index=False, dropna=False)[numeric].mean()
+    style_counts = (
+        frame.groupby(group_columns, as_index=False, dropna=False)["speech_style"]
+        .nunique()
+        .rename(columns={"speech_style": "speech_style_count"})
+    )
+    return averaged.merge(style_counts, on=group_columns, validate="one_to_one")
 
 
 def _summarize(
@@ -681,9 +686,9 @@ def _write_results_report(
     lines.extend(
         [
             "",
-            "## Separator SDR",
+            "## Nominal Cross-Source Leakage SDR",
             "",
-            "| Separation (deg) | SDR (dB) | Loss vs. ideal | Gain over unprocessed |",
+            "| Separation (deg) | Nominal leakage SDR (dB) | Loss vs. ideal | Gain over unprocessed |",
             "|---:|---:|---:|---:|",
         ]
     )
@@ -736,9 +741,11 @@ def run_system_requirements(
         ),
         split="validation" if reuse_validation else "test",
     )
+    independent_dyad_count = len({pair.pair_id for pair in pairs})
     LOGGER.info(
-        "system requirements %s: %d pairs, %d styles, %d separations, %d HATS configurations",
+        "system requirements %s: %d dyads, %d style conditions across %d styles, %d separations, %d HATS configurations",
         stage,
+        independent_dyad_count,
         len(pairs),
         len({pair.style for pair in pairs}),
         len(config.system_requirements.source_separations_deg),
@@ -991,10 +998,11 @@ def run_system_requirements(
         "scope": (
             "local repeated-measures pilot"
             if reuse_validation
-            else ("smoke" if len(pairs) == 1 else "configured campaign")
+            else ("smoke" if independent_dyad_count == 1 else "configured campaign")
         ),
         "stage": stage,
-        "speech_pairs": len(pairs),
+        "independent_speaker_dyads": independent_dyad_count,
+        "style_condition_count": len(pairs),
         "unique_speakers": len(
             {
                 speaker
@@ -1039,7 +1047,7 @@ def run_system_requirements(
         run_dir,
         control_summary,
         leakage_summary,
-        len(pairs),
+        independent_dyad_count,
         config.system_requirements.pair_selection_mode,
     )
     return (*outputs, pair_manifest_path, summary_path, report_path)
