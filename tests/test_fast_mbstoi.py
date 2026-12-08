@@ -31,3 +31,37 @@ def test_fast_haspi_envelope_filter_matches_clarity():
     for got, want in zip(env_filter(reference, processed, 32, 125, 24000),
                          ebm.env_filter(reference, processed, 32, 125, 24000)):
         assert np.allclose(got, want, rtol=0, atol=1e-9)
+
+
+def test_fast_haspi_matches_clarity_with_cached_reference():
+    pytest.importorskip("clarity.evaluator.haspi")
+    import clarity.evaluator.haspi.eb as eb
+    import clarity.evaluator.haspi.ebm as ebm
+    import clarity.evaluator.haspi.haspi as haspi
+    from aar_benchmark import fast_haspi, metrics
+    original = (importlib_reload(eb).ear_model, importlib_reload(ebm).env_filter)
+    rng = np.random.default_rng(11)
+    rate, count = 24000, 24000
+    clean = rng.normal(size=count) * (1 + np.sin(2 * np.pi * 4 * np.arange(count) / rate)) * 0.05
+    frequencies = np.array([250, 500, 1000, 2000, 4000, 6000.0])
+    jobs = [(np.roll(clean + 0.02 * k * rng.normal(size=count), 60 * k), levels, seed)
+            for k in range(3) for levels, seed in ((np.zeros(6), 1), (np.array([20, 25, 35, 50, 60, 65.0]), 2))]
+
+    def scores():
+        return [metrics.haspi_score(clean, degraded, rate, frequencies, levels, 65.0, seed)
+                for degraded, levels, seed in jobs]
+
+    installer = fast_haspi.install
+    try:
+        def use_original():
+            haspi.ear_model, haspi.env_filter = original
+        fast_haspi.install = use_original
+        expected = scores()
+    finally:
+        fast_haspi.install = installer
+    assert scores() == pytest.approx(expected, abs=1e-12)
+
+
+def importlib_reload(module):
+    import importlib
+    return importlib.reload(module)
