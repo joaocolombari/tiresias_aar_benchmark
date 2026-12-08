@@ -66,6 +66,7 @@ def test_summary_reports_paired_surface_and_policy_loss():
                         rows.append({"pair_id": pair, "speech_style": "regular", "hats": "T",
                                      "microphone": "ears", "hrir_configuration": "T:ears",
                                      "source_separation_deg": 60.0, "head_yaw_deg": angle,
+                                     "maximum_gain_db": 10.0, "direct_path": True,
                                      "interferer_side": 1, "estimate_delay_ms": delay,
                                      "separator_sdr_db": sdr, "sigma_multiplier": multiplier,
                                      "sigma_deg": sigma, "analytical_sigma_deg": 24.0,
@@ -92,7 +93,7 @@ def test_single_dyad_never_claims_noninferiority():
         for angle in (-30.0, 30.0):
             rows.append({"pair_id": "d1", "speech_style": "regular", "hats": "T", "microphone": "ears",
                          "hrir_configuration": "T:ears", "source_separation_deg": 60.0,
-                         "head_yaw_deg": angle, "interferer_side": 1, "estimate_delay_ms": 0.0,
+                         "maximum_gain_db": 10.0, "direct_path": True, "head_yaw_deg": angle, "interferer_side": 1, "estimate_delay_ms": 0.0,
                          "separator_sdr_db": math.inf, "sigma_multiplier": multiplier,
                          "sigma_deg": 24.0 * multiplier, "analytical_sigma_deg": 24.0,
                          "mbstoi": 0.8, "mbstoi_unprocessed": 0.6})
@@ -103,50 +104,52 @@ def test_single_dyad_never_claims_noninferiority():
     assert math.isnan(surface.iloc[0].analytical_loss_ci95_high)
 
 
-def test_reinforcement_scale_and_reference_alignments(tmp_path):
+def test_gain_ceiling_sweep_and_reinforcement_only(tmp_path):
     config, pair, hrir = _fixture(tmp_path)
-    settings = _settings(reinforcement_scales=(1.0, 2.0, math.inf),
-                         reference_alignments=("q0", "qd", "qstar"))
+    settings = _settings(maximum_gains_db=(6.0, 10.0, 20.0), include_reinforcement_only=True)
     config = replace(config, sigma_robustness=settings)
     trials = evaluate_robustness_pair(config, pair, hrir, _fake_mbstoi)
     calls_per_angle = mbstoi_call_count(config) // len(trials.groupby(["head_yaw_deg", "interferer_side"]))
-    # 1 UNPROC + 2 shifted UNPROC for one nonzero delay + 2 delays x 2 SDR x 3 widths x 3 scales
-    # + 2 shifted scores for each nonzero-delay condition.
-    assert calls_per_angle == 1 + 2 + 2 * 2 * 3 * 3 + 2 * (2 * 3 * 3)
-    assert set(trials.reinforcement_scale) == {1.0, 2.0, math.inf}
-    zero = trials.query("estimate_delay_ms == 0")
-    assert np.allclose(zero.mbstoi, zero.mbstoi_qd) and np.allclose(zero.mbstoi, zero.mbstoi_q0_common)
-    # A perfectly separated, delayed, reinforcement-only output is the delayed
-    # target plus a scaled delayed copy: QD realigns it, Q0 does not.
-    only = trials.query("estimate_delay_ms == 5 and separator_sdr_db == inf and reinforcement_scale == inf")
-    assert (only.mbstoi_qd > only.mbstoi).all()
-    # lambda = 1 reproduces the frozen protocol output.
-    lam1 = trials.query("reinforcement_scale == 1.0")
+    # 1 UNPROC + 2 delays x 2 SDR x 3 widths x (3 ceilings + reinforcement only).
+    assert calls_per_angle == 1 + 2 * 2 * 3 * 4
+    conditions = set(zip(trials.maximum_gain_db, trials.direct_path))
+    assert conditions == {(6.0, True), (10.0, True), (20.0, True), (config.attention.maximum_gain_db, False)}
+    # On-axis target gain equals the ceiling.
+    aligned = trials.loc[np.isclose(trials.head_yaw_deg, 0.0) & trials.direct_path]
+    assert np.allclose(aligned.target_gain_db, aligned.maximum_gain_db)
+    # The frozen ceiling reproduces the default (single-G) protocol output.
+    frozen = trials.query("maximum_gain_db == @config.attention.maximum_gain_db and direct_path")
     base = evaluate_robustness_pair(replace(config, sigma_robustness=_settings()), pair, hrir, _fake_mbstoi)
-    assert np.allclose(np.sort(lam1.mbstoi.to_numpy()), np.sort(base.mbstoi.to_numpy()))
+    assert np.allclose(np.sort(frozen.mbstoi.to_numpy()), np.sort(base.mbstoi.to_numpy()))
 
     scores = integrate_pair_scores(trials)
     ranking, surface = summarize_robustness(scores, config)
-    assert set(surface.reference_alignment) == {"q0", "qd", "qstar"}
-    # Telescoping identity at the analytical width, per alignment and lambda:
-    # Q(ORACLE0) - Q(UNPROC) = B + L_delay + L_res, with UNPROC scored under the
-    # cell's own alignment rule (for QD/Q* it depends on tau).
-    total = surface.mean_gain_over_unprocessed + surface.mean_l_delay + surface.mean_l_res
+    assert "reference_alignment" not in surface
+    # Telescoping identity at the analytical width, per gain condition:
+    # MBSTOI(ORACLE0) - MBSTOI(UNPROC) = delta + loss from delay + loss from leakage.
+    total = surface.mean_delta_vs_unprocessed + surface.mean_loss_delay + surface.mean_loss_leakage
     ideal = surface.loc[(surface.estimate_delay_ms == 0) & np.isinf(surface.separator_sdr_db)]
-    oracle0 = ideal.set_index(["reference_alignment", "reinforcement_scale"]).mean_mbstoi
-    expected = [oracle0[(row.reference_alignment, row.reinforcement_scale)] - row.mean_mbstoi_unprocessed
+    oracle0 = ideal.set_index(["maximum_gain_db", "direct_path"]).mean_mbstoi
+    expected = [oracle0[(row.maximum_gain_db, row.direct_path)] - row.mean_mbstoi_unprocessed
                 for row in surface.itertuples()]
     assert np.allclose(total, expected)
-    q0 = surface.query("reference_alignment == 'q0'")
-    assert q0.mean_mbstoi_unprocessed.nunique() == 1  # Q0 UNPROC does not depend on tau
-    assert set(ranking.reference_alignment) == {"q0", "qd", "qstar"}
+    assert surface.mean_mbstoi_unprocessed.nunique() == 1  # UNPROC does not depend on tau or G
+
+
+def test_legacy_lambda_keys_are_rejected(tmp_path):
+    from aar_benchmark.config import ConfigError, _parse_sigma_robustness
+    config, _, _ = _fixture(tmp_path)
+    with pytest.raises(ConfigError, match="maximum_gains_db"):
+        _parse_sigma_robustness({"enabled": True, "reinforcement_scales": [1.0],
+                                 "source_separations_deg": [30]},
+                                config.system_requirements, (30.0,), 1.0)
 
 
 def test_run_writes_outputs_and_resumes_from_separation_checkpoints(tmp_path, monkeypatch):
     from aar_benchmark import sigma_robustness as module
     config, pair, hrir = _fixture(tmp_path)
-    settings = _settings(source_separations_deg=(30.0,), reinforcement_scales=(1.0, math.inf),
-                         reference_alignments=("q0", "qstar"))
+    settings = _settings(source_separations_deg=(30.0,), maximum_gains_db=(10.0, 20.0),
+                         include_reinforcement_only=True)
     config = replace(config, sigma_robustness=settings,
                      spatial_envelope=replace(config.spatial_envelope, hrir_configurations=(hrir,)))
     monkeypatch.setattr(module, "robustness_pairs", lambda _config: [pair])
@@ -154,8 +157,8 @@ def test_run_writes_outputs_and_resumes_from_separation_checkpoints(tmp_path, mo
     outputs = module.run_sigma_robustness(config, run_dir, metric=_fake_mbstoi)
     assert all(path.is_file() for path in outputs)
     surface = pd.read_csv(run_dir / "metrics" / "sigma_robustness_surface.csv")
-    assert set(surface.reference_alignment) == {"q0", "qstar"}
-    assert "only" in (run_dir / "sigma_robustness_results.md").read_text()
+    assert set(surface.maximum_gain_db) == {10.0, 20.0}
+    assert "reinforcement only" in (run_dir / "sigma_robustness_results.md").read_text()
     calls = []
     monkeypatch.setattr(module, "evaluate_robustness_pair", lambda *a, **k: calls.append(a))
     module.run_sigma_robustness(config, run_dir, metric=_fake_mbstoi)
@@ -166,8 +169,8 @@ def test_robustness_report_builds_figures(tmp_path, monkeypatch):
     from aar_benchmark import sigma_robustness as module
     from aar_benchmark.robustness_report import build_robustness_report
     config, pair, hrir = _fixture(tmp_path)
-    settings = _settings(source_separations_deg=(30.0,), reinforcement_scales=(1.0, 2.0, math.inf),
-                         reference_alignments=("q0", "qd", "qstar"))
+    settings = _settings(source_separations_deg=(30.0,), maximum_gains_db=(6.0, 10.0, 20.0),
+                         include_reinforcement_only=True)
     config = replace(config, sigma_robustness=settings,
                      spatial_envelope=replace(config.spatial_envelope, hrir_configurations=(hrir,)))
     monkeypatch.setattr(module, "robustness_pairs", lambda _config: [pair])
@@ -176,6 +179,44 @@ def test_robustness_report_builds_figures(tmp_path, monkeypatch):
     outputs = build_robustness_report(run_dir, run_dir, tmp_path / "report", ("png",))
     names = {path.name for path in outputs}
     assert any(name.startswith("fig_sigma_degradation") for name in names)
-    assert any(name.startswith("fig_lambda_benefit") for name in names)
-    assert "table_lambda_mean_over_separations.csv" in names
+    assert any(name.startswith("fig_gain_benefit") for name in names)
+    assert "table_gain_between_hats.csv" in names
     assert all(path.is_file() for path in outputs)
+
+
+def test_paper_figures_from_engine_runs(tmp_path, monkeypatch):
+    from aar_benchmark import sigma_robustness as module
+    from aar_benchmark.paper_figures import build_paper_figures
+    config, pair, hrir = _fixture(tmp_path)
+    settings = _settings(source_separations_deg=(30.0,), sigma_multipliers=(1.0,),
+                         sigma_values_deg=(4.0, 8.0, 16.0))
+    config = replace(config, sigma_robustness=settings,
+                     spatial_envelope=replace(config.spatial_envelope, hrir_configurations=(hrir,)))
+    monkeypatch.setattr(module, "robustness_pairs", lambda _config: [pair])
+    run_dir = tmp_path / "run"
+    module.run_sigma_robustness(config, run_dir, metric=_fake_mbstoi)
+    outputs = build_paper_figures(run_dir, tmp_path / "paper", sigma_run=run_dir, surface_run=run_dir,
+                                  hrir=hrir.label, separations=(30.0,), fig2_delays_ms=(0.0, 5.0),
+                                  formats=("png",))
+    names = {path.name for path in outputs}
+    trials = pd.read_csv(run_dir / "metrics" / "sigma_robustness_trials.csv")
+    assert {4.0, 8.0, 16.0} <= set(trials.sigma_deg.round(6))
+    assert mbstoi_call_count(config) == len(trials) + len(trials.groupby(["head_yaw_deg", "interferer_side"]))
+    assert {"fig02_sigma_policy_delay.png", "fig05_impairment_surface.png", "fig06_estimate_delay.png",
+            "figS_analytical_width_curves.png"} <= names
+
+
+def test_paper_gain_ceiling_figure(tmp_path, monkeypatch):
+    from aar_benchmark import sigma_robustness as module
+    from aar_benchmark.paper_figures import build_paper_figures
+    config, pair, hrir = _fixture(tmp_path)
+    settings = _settings(source_separations_deg=(30.0,), maximum_gains_db=(6.0, 10.0, 20.0),
+                         include_reinforcement_only=True)
+    config = replace(config, sigma_robustness=settings,
+                     spatial_envelope=replace(config.spatial_envelope, hrir_configurations=(hrir,)))
+    monkeypatch.setattr(module, "robustness_pairs", lambda _config: [pair])
+    run_dir = tmp_path / "gain"
+    module.run_sigma_robustness(config, run_dir, metric=_fake_mbstoi)
+    outputs = build_paper_figures(tmp_path / "empty", tmp_path / "paper", gain_run=run_dir,
+                                  hrir=hrir.label, separations=(30.0,), formats=("png",))
+    assert "fig08_gain_ceiling.png" in {path.name for path in outputs}

@@ -474,38 +474,41 @@ whether another width predicts higher MBSTOI inside a cell. The empirical best
 multiplier is a reference, never a lookup table. Local configurations:
 `configs/sigma_robustness_local.yaml` (tau {0,5,10,20,40} ms x L {ideal,20,10}
 dB x m {0.5..2}, five HATS/microphone configurations) and
-`configs/reinforcement_scale_local.yaml` (analytical width only).
+`configs/gain_sweep_local.yaml` (analytical width only).
 
-The output generalizes to `y = x + lambda * sum (g_i - 1) xhat_i[n - tau]`.
-`lambda = 1` is the frozen protocol, `lambda = 0` is `UNPROC` and `.inf`
-removes the direct path (`*_ONLY`). `lambda > 1` exceeds the +10 dB target-gain
-ceiling; because MBSTOI is level invariant it is equivalent to attenuating the
-direct path by `1/lambda` (occlusion), which changes the open-listening
-contract. It is a sensitivity analysis unless João decides otherwise.
+Gain-ceiling sweep (decided 2026-12-08, replaces the earlier reinforcement
+scale lambda, which was redundant with the ceiling): the signal model stays
+`y = x + sum (g_i - 1) xhat_i[n - tau]` with `g = 10^(G a / 20)`, and the
+ceiling `G` is swept over {6, 10, 15, 20} dB (`G = 10 dB` is the frozen
+protocol; `G = 0 dB` is `UNPROC`). An oracle without the direct path
+(reinforcement only, at `G = 10 dB`) bounds the open-listening contract.
 
-At the analytical width and for every `lambda`, the surface reports
-`B = Q(cell) - Q(UNPROC)`, `L_delay = Q(ORACLE0) - Q(tau, ideal)` and
-`L_res = Q(tau, ideal) - Q(cell)`, so `Q(ORACLE0) - Q(UNPROC) = B + L_delay +
-L_res` by construction (arithmetic consistency, not independent causes), plus
-the number of dyads with `B > 0`. For a real separator, its measured delay
-selects the `ORACLE_D` row and `L_res` becomes the separator residual.
+At the analytical width and for every `G`, the surface reports
+`ΔMBSTOI vs. UNPROC = MBSTOI(cell) - MBSTOI(UNPROC)`, the MBSTOI loss from delay
+`MBSTOI(ORACLE0) - MBSTOI(tau, ideal separation)` and the MBSTOI loss from
+leakage `MBSTOI(tau, ideal separation) - MBSTOI(cell)`, which sum to
+`MBSTOI(ORACLE0) - MBSTOI(UNPROC)` by construction (arithmetic consistency, not
+independent causes), plus the number of dyads with a positive ΔMBSTOI. For a
+real separator, its measured delay selects the `ORACLE_D` row and the leakage
+term becomes the separator residual.
 
-MBSTOI reference alignment is configurable: `q0` (reference on the direct
-clock; primary, comparable with SOBRAC and the rest of the benchmark), `qd`
-(reference shifted by the known `tau`, one lag for both ears, audio unchanged)
-and `qstar = max(Q0 on the common support [tau, N), QD)`. The lag set {0, tau}
-is fixed before scoring and applied identically to `UNPROC`, oracles and real
-separators. Under `qd`/`qstar`, `Q(UNPROC)` depends on `tau`. Adding `qd` or
-`qstar` costs two extra MBSTOI calls per nonzero-delay condition.
+MBSTOI reference (decided 2026-12-08): the clean target on the direct-path
+clock, for every condition, as in SOBRAC and the rest of the benchmark. No
+realigned or best-of-alignments score is reported, not even as a secondary
+result.
+
+Multi-HATS figures (decided 2026-12-08): every result is averaged per HATS and
+shown as the mean across HATS, with the between-HATS standard deviation reported
+separately (band or separate panel), in the pilot-campaign visual identity.
 
 **Local result (2026-12-08, model prediction, 3 dyads, `regular`).** At
 `tau = 0` the analytical width was the discrete MBSTOI winner in 60/60 cells
 (KEMAR, HEAD, DADEC, HBK ears, HBK front BTE x 30/60/120/180 deg x ideal/20/10
-dB leakage); refined vertex 0.96-1.10 x sigma_analytical; B = +0.075 to +0.099
-with ideal separation, positive in every dyad. Leakage costs L_res ~0.005 (20
-dB) and ~0.019 (10 dB). Any estimate delay >= 5 ms makes B <= 0 under Q0 at
-lambda = 1 (L_delay 5-20x L_res). Under Q*, lambda >= 2 keeps B > 0 up to 40 ms
-(KEMAR), so the delay conclusion depends on the alignment convention. Details:
+dB leakage); refined vertex 0.96-1.10 x sigma_analytical; ΔMBSTOI vs. UNPROC = +0.075 to +0.099
+with ideal separation, positive in every dyad. Leakage costs ~0.005 MBSTOI (20
+dB) and ~0.019 (10 dB). Any estimate delay >= 5 ms makes ΔMBSTOI vs. UNPROC <= 0 at
+G = 10 dB (loss from delay 5-20x the loss from leakage). The earlier
+lambda/realignment exploration is superseded by the decisions above. Details:
 `outputs/jaes_overnight_report/ANALYSIS.md` (not versioned).
 
 ## Metrics
@@ -705,10 +708,6 @@ in a separate figure because they isolate a different system path.
 - HATS and source geometries used for training versus held-out evaluation.
 - Final source-position and angular-separation grid.
 - Validation rule used to derive the adaptive sigma policy.
-- MBSTOI reference-alignment convention for the paper (proposed: Q0 primary,
-  Q* as sensitivity).
-- Whether the reinforcement scale lambda is a paper parameter or only a
-  sensitivity analysis (lambda > 1 exceeds the +10 dB ceiling).
 - Final Bisgaard audiograms and presentation level for HASPI.
 - Whether speech-language-hearing collaborators can take a bounded scientific
   responsibility that reduces rather than increases the core team's workload.

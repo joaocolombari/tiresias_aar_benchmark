@@ -8,6 +8,7 @@ import os
 import re
 import sys
 import threading
+import time
 from concurrent.futures import ProcessPoolExecutor, as_completed
 from dataclasses import dataclass
 from pathlib import Path
@@ -42,6 +43,11 @@ class StylePair:
     interferer: SpeechItem
 
 
+def _clock(seconds: float) -> str:
+    seconds = int(max(seconds, 0))
+    return f"{seconds // 3600:d}:{seconds % 3600 // 60:02d}:{seconds % 60:02d}"
+
+
 class _ProgressBar:
     def __init__(self, total: int, completed: int = 0, label: str = "MBSTOI") -> None:
         self.total = max(total, 1)
@@ -49,6 +55,8 @@ class _ProgressBar:
         self.label = label
         self.enabled = sys.stderr.isatty()
         self._lock = threading.Lock()
+        self._start = time.monotonic()
+        self._start_completed = self.completed
         self._render()
 
     def update(self, increment: int) -> None:
@@ -69,9 +77,16 @@ class _ProgressBar:
         filled = min(width, int(round(width * fraction)))
         bar = "#" * filled + "-" * (width - filled)
         ending = "\n" if final else ""
+        elapsed = time.monotonic() - self._start
+        done = self.completed - self._start_completed
+        if done > 0 and elapsed > 0:
+            remaining = (self.total - self.completed) * elapsed / done
+            timing = f" elapsed {_clock(elapsed)} | ETA {_clock(remaining)}"
+        else:
+            timing = f" elapsed {_clock(elapsed)}"
         print(
             f"\r{self.label} [{bar}] {100.0 * fraction:6.2f}% "
-            f"({self.completed:,}/{self.total:,})",
+            f"({self.completed:,}/{self.total:,}){timing}   ",
             end=ending,
             file=sys.stderr,
             flush=True,

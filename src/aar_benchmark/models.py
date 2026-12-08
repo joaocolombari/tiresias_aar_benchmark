@@ -117,6 +117,9 @@ class HaspiRequirementsConfig:
     bootstrap_samples: int
     bootstrap_seed: int
     workers: int
+    # Source-estimate delays tau (ms) for the HASPI estimate-delay stage (ideal
+    # separation, frozen gain). Empty disables that stage.
+    estimate_delays_ms: tuple[float, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -132,12 +135,14 @@ class SigmaRobustnessConfig:
     estimate_delays_ms: tuple[float, ...] = (0.0, 5.0, 10.0, 20.0, 40.0)
     leakage_sdr_db: tuple[float, ...] = (float("inf"), 20.0, 10.0)
     sigma_multipliers: tuple[float, ...] = (0.5, 0.75, 1.0, 1.25, 1.5, 2.0)
-    # Reinforcement scale lambda: y = x + lambda * sum (g_i - 1) xhat_i.
-    # 1.0 is the frozen protocol; inf means reinforcement only (no direct path).
-    reinforcement_scales: tuple[float, ...] = (1.0,)
-    # MBSTOI reference alignment: q0 (direct clock, primary), qd (reference
-    # shifted by the estimate delay) and qstar = max(q0 on common support, qd).
-    reference_alignments: tuple[str, ...] = ("q0",)
+    # Optional absolute widths (deg) evaluated in addition to the multipliers,
+    # e.g. a full sigma x separation map; stored with multiplier = sigma / analytical.
+    sigma_values_deg: tuple[float, ...] = ()
+    # Gain ceilings G (dB) to sweep; empty uses attention.maximum_gain_db.
+    maximum_gains_db: tuple[float, ...] = ()
+    # Also evaluate the reinforcement-only oracle (no direct path) at the
+    # frozen attention.maximum_gain_db.
+    include_reinforcement_only: bool = False
     practical_margin: float = 0.01
     bootstrap_samples: int = 5000
     bootstrap_seed: int = 20261210
@@ -216,6 +221,12 @@ class BenchmarkConfig:
         )
     )
     sigma_robustness: SigmaRobustnessConfig = field(default_factory=SigmaRobustnessConfig)
+    # Same engine as sigma_robustness at the analytical sigma only: the joint
+    # estimate-delay x leakage surface (<run>/impairment_surface) and the
+    # gain-ceiling sweep (<run>/gain_sweep).
+    impairment_surface: SigmaRobustnessConfig = field(default_factory=SigmaRobustnessConfig)
+    delay_surface: SigmaRobustnessConfig = field(default_factory=SigmaRobustnessConfig)
+    gain_sweep: SigmaRobustnessConfig = field(default_factory=SigmaRobustnessConfig)
     haspi_requirements: HaspiRequirementsConfig = field(
         default_factory=lambda: HaspiRequirementsConfig(
             enabled=False,

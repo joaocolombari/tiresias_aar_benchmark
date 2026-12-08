@@ -287,3 +287,26 @@ def test_batch_adapter_evaluation_and_completeness_gate(tmp_path, monkeypatch):
     frame.to_csv(duplicate / "separator_PERFECT.csv", index=False)
     with pytest.raises(ValueError, match="Overlapping batches"):
         collect_batches(run_dir, "PERFECT")
+
+
+def test_haspi_estimate_delay_stage(tmp_path):
+    from aar_benchmark.haspi_requirements import _call_count, evaluate_haspi_estimate_delay_pair
+
+    def fake_haspi(clean, degraded, rate, frequencies, levels, level1, seed):
+        # Waveform correlation: sensitive to the delay of the reinforced copy.
+        return float(np.corrcoef(clean, degraded)[0, 1])
+
+    config, pair, hrir = _fixture(tmp_path)
+    profile = replace(config.haspi_requirements, profiles=("N1",), estimate_delays_ms=(0.0, 20.0),
+        audiogram_csv=Path(__file__).parents[1] / "src/aar_benchmark/resources/bisgaard_2010_audiograms.csv")
+    config = replace(config, haspi_requirements=profile)
+    frame = evaluate_haspi_estimate_delay_pair(config, pair, hrir, metric=fake_haspi)
+    assert set(frame.estimate_delay_ms) == {0.0, 20.0}
+    oracle0 = frame.loc[frame.estimate_delay_ms == 0.0]
+    assert np.allclose(oracle0.haspi_loss_vs_ideal_mean, 0.0)
+    delayed = frame.loc[frame.estimate_delay_ms == 20.0]
+    assert (delayed.haspi_loss_vs_ideal_mean > 0).all()
+    before = haspi_token(config, pair, hrir, "estimate_delay", None)
+    changed = replace(config, haspi_requirements=replace(profile, estimate_delays_ms=(0.0, 40.0)))
+    assert before != haspi_token(changed, pair, hrir, "estimate_delay", None)
+    assert _call_count("estimate_delay", config, None) > 0

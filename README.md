@@ -282,45 +282,89 @@ real separator adaptors.
 The `--overwrite` option deliberately replaces a complete generated run. It is
 never implied.
 
+### JAES manuscript campaign (KEMAR) and paper figures
+
+`configs/jaes_kemar.yaml` is identical to `configs/pilot.yaml` for every pilot
+stage (KEMAR only, same dyads, styles and grids) and adds the HASPI
+estimate-delay stage and four runs of the sigma-robustness engine:
+`sigma_robustness` (absolute sigma grid x tau in {0, 5, 10} ms, Fig. 2),
+`impairment_surface` (full tau x leakage grid at every separation, Figs. 5 and
+6) and `gain_sweep` (gain ceiling G x tau x leakage, Fig. 8); an optional `delay_surface` block (tau
+only) is also supported. The pilot tables can therefore be reused and only the
+new stages computed (about 9.4 h on 8 workers at the Mac throughput, HASPI tau
+about 3.9 h of it):
+
+```bash
+python -m aar_benchmark sigma-robustness --config configs/jaes_kemar.yaml --run-dir outputs/jaes_kemar_local_001 --workers 8
+python -m aar_benchmark sigma-robustness --config configs/jaes_kemar.yaml --study impairment_surface --run-dir outputs/jaes_kemar_local_001/impairment_surface --workers 8
+python -m aar_benchmark sigma-robustness --config configs/jaes_kemar.yaml --study gain_sweep --run-dir outputs/jaes_kemar_local_001/gain_sweep --workers 8
+python -m aar_benchmark haspi-requirements --config configs/jaes_kemar.yaml --run-dir outputs/jaes_kemar_local_001 --stage estimate_delay --workers 8
+python -m aar_benchmark paper-figures --run-dir outputs/pilot_001 --sigma-run outputs/jaes_kemar_local_001 --surface-run outputs/jaes_kemar_local_001/impairment_surface --haspi-run outputs/jaes_kemar_local_001 --gain-run outputs/jaes_kemar_local_001/gain_sweep --output outputs/jaes_kemar_local_001/paper_figures
+```
+
+`campaign --config configs/jaes_kemar.yaml` runs everything from scratch (the
+engine studies go to `<run>/impairment_surface`, `<run>/delay_surface` and
+`<run>/gain_sweep`).
+`paper-figures` writes the manuscript set (`fig01`-`fig08`) and a
+`supplementary/` folder from existing tables, for one primary HRIR
+(`--hrir`, default `KEMAR:ears`). Conventions: every comparison is a signed
+difference (condition minus reference) against UNPROC, ORACLE0 (ideal
+separation, tau = 0) or instantaneous control; tau is the source-estimate delay
+and is never confused with the control (head-tracking) delay; bands are over
+dyads after averaging styles within each dyad.
+
 ### Multi-HATS server campaign (no real separators)
 
 `configs/server_multihats.yaml` runs the same campaign over KEMAR, HEAD
 acoustics, DADEC, B&K ears (`cross_hats_intra`) and B&K ears versus the B&K
-front BTE pair (`hbk_microphone`), with separations every 20 degrees and HASPI
-disabled. `campaign` first runs `hrir-preflight` (receiver map,
-lateralization, direction grid and comparison groups) and refuses to start if
-it fails. The smoke download now also fetches every SOFA referenced by the
-configuration. On the Windows server:
+front BTE pair (`hbk_microphone`), with separations every 20 degrees, a reduced
+HASPI (Bisgaard N4 and S2 at 60 and 180 degrees), the sigma-robustness study and
+the gain-ceiling sweep (`<run>/gain_sweep`). `campaign` first runs
+`hrir-preflight` (receiver map, lateralization, direction grid and comparison
+groups) and refuses to start if it fails. The smoke download also fetches every
+SOFA referenced by the configuration. On the Windows server (set `--workers` to
+the number of physical cores; it applies to every stage):
 
 ```powershell
 python -m aar_benchmark data-download-smoke --config configs/server_multihats.yaml
 python -m aar_benchmark hrir-preflight --config configs/server_multihats.yaml
 python -m aar_benchmark campaign `
   --config configs/server_multihats.yaml `
-  --run-id jaes_multihats_001 `
+  --run-id jaes_multihats_002 `
   --workers 8 `
-  --log-file outputs\logs\jaes_multihats_001.log
+  --log-file outputs\logs\jaes_multihats_002.log
+python -m aar_benchmark robustness-report `
+  --sigma-run outputs\jaes_multihats_002 `
+  --gain-run outputs\jaes_multihats_002\gain_sweep `
+  --output outputs\jaes_multihats_002\robustness_figures
 ```
 
 Planning estimate at the throughput measured on an 8-core Mac (about 3.6
-MBSTOI calls/s/core for 2 s and 1.8 for 4 s signals): roughly 2.5-3 h for the
-sigma validation and 2 h for the control/leakage analyses, i.e. about 5 h on
-8 workers. Measure the first stage on the server before relying on it.
+MBSTOI calls/s/core for 2 s and 1.8 for 4 s signals; HASPI from the KEMAR
+pilot): sigma validation plus control/leakage about 5 h, sigma robustness
+about 2.8 h (146k MBSTOI calls), gain sweep about 2.4 h (122k calls) and the
+reduced HASPI about 1.3 h per HATS (6.5 h), i.e. about 17 h on 8 workers. Time
+scales roughly inversely with the worker count. Measure the first stage on the
+server before relying on it.
 
-### Sigma robustness, reinforcement scale and report
+### Sigma robustness, gain-ceiling sweep and report
 
 `sigma-robustness` evaluates the estimate-delay x leakage x sigma-multiplier
-grid (and optionally the reinforcement scale lambda and the Q0/QD/Q* MBSTOI
-alignments); tasks are split per dyad, HATS and separation and checkpointed.
-`robustness-report` turns one or two such runs into figures and tables:
+grid at the frozen gain ceiling; with `--study gain_sweep` it runs the
+`gain_sweep` block instead (analytical sigma, ceilings `maximum_gains_db`, and
+optionally the reinforcement-only oracle without the direct path). MBSTOI always
+uses the clean target on the direct-path clock as reference. Tasks are split
+per dyad, HATS and separation and checkpointed. `robustness-report` turns one or
+two such runs into figures and tables; with several HATS every figure shows the
+mean across HATS and the between-HATS SD separately:
 
 ```bash
 python -m aar_benchmark sigma-robustness --config configs/sigma_robustness_local.yaml \
   --run-dir outputs/sigma_robustness_local_v1 --workers 8
-python -m aar_benchmark sigma-robustness --config configs/reinforcement_scale_local.yaml \
-  --run-dir outputs/reinforcement_scale_local_v1 --workers 8
+python -m aar_benchmark sigma-robustness --config configs/gain_sweep_local.yaml \
+  --study gain_sweep --run-dir outputs/gain_sweep_local_v1 --workers 8
 python -m aar_benchmark robustness-report --sigma-run outputs/sigma_robustness_local_v1 \
-  --lambda-run outputs/reinforcement_scale_local_v1 --output outputs/jaes_overnight_report/figures
+  --gain-run outputs/gain_sweep_local_v1 --output outputs/robustness_figures
 ```
 
 ## Phase A: Spatial Envelope And Controlled Oracles

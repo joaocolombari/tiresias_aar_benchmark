@@ -120,15 +120,34 @@ def _parser() -> argparse.ArgumentParser:
     robustness.add_argument("--workers", type=int,
                             help="override workers; 0 selects up to eight automatically")
     robustness.add_argument("--log-file", type=Path)
+    robustness.add_argument("--study", choices=["sigma_robustness", "impairment_surface", "delay_surface", "gain_sweep"],
+                            default="sigma_robustness",
+                            help="configuration block to run (default: sigma_robustness)")
 
     report_parser = subcommands.add_parser(
         "robustness-report",
-        help="figures and tables for sigma-robustness / reinforcement-scale runs",
+        help="figures and tables for sigma-robustness / gain-sweep runs",
     )
     report_parser.add_argument("--sigma-run", type=Path)
-    report_parser.add_argument("--lambda-run", type=Path)
+    report_parser.add_argument("--gain-run", type=Path)
     report_parser.add_argument("--output", required=True, type=Path)
     report_parser.add_argument("--formats", nargs="+", default=["png", "pdf"])
+
+    paper_parser = subcommands.add_parser(
+        "paper-figures",
+        help="manuscript and supplementary figures for one primary HATS from existing metric tables",
+    )
+    paper_parser.add_argument("--run-dir", required=True, type=Path)
+    paper_parser.add_argument("--sigma-run", type=Path)
+    paper_parser.add_argument("--surface-run", type=Path)
+    paper_parser.add_argument("--delay-run", type=Path)
+    paper_parser.add_argument("--haspi-run", type=Path)
+    paper_parser.add_argument("--gain-run", type=Path)
+    paper_parser.add_argument("--hrir", default="KEMAR:ears")
+    paper_parser.add_argument("--separations", nargs="+", type=float, default=[10.0, 90.0, 180.0])
+    paper_parser.add_argument("--fig2-delays", nargs="+", type=float, default=[0.0, 5.0, 10.0])
+    paper_parser.add_argument("--output", required=True, type=Path)
+    paper_parser.add_argument("--formats", nargs="+", default=["png", "pdf"])
 
     preflight_parser = subcommands.add_parser(
         "hrir-preflight",
@@ -148,7 +167,7 @@ def _parser() -> argparse.ArgumentParser:
     haspi.add_argument("--run-dir", required=True, type=Path)
     haspi.add_argument(
         "--stage",
-        choices=("control", "separator", "all"),
+        choices=("control", "separator", "estimate_delay", "all"),
         default="all",
     )
     haspi.add_argument(
@@ -357,6 +376,8 @@ def main(argv: list[str] | None = None) -> None:
             print(json.dumps([str(path) for path in result], indent=2))
         elif args.command == "sigma-robustness":
             config = load_config(args.config)
+            if args.study != "sigma_robustness":
+                config = replace(config, sigma_robustness=getattr(config, args.study))
             if not config.sigma_robustness.enabled:
                 config = replace(config, sigma_robustness=replace(config.sigma_robustness, enabled=True))
             if args.workers is not None:
@@ -370,8 +391,20 @@ def main(argv: list[str] | None = None) -> None:
             from .robustness_report import build_robustness_report
             paths = build_robustness_report(
                 args.sigma_run.resolve() if args.sigma_run else None,
-                args.lambda_run.resolve() if args.lambda_run else None,
+                args.gain_run.resolve() if args.gain_run else None,
                 args.output.resolve(), tuple(args.formats))
+            print(json.dumps([str(p) for p in paths], indent=2))
+        elif args.command == "paper-figures":
+            from .paper_figures import build_paper_figures
+            paths = build_paper_figures(
+                args.run_dir.resolve(), args.output.resolve(),
+                sigma_run=args.sigma_run.resolve() if args.sigma_run else None,
+                surface_run=args.surface_run.resolve() if args.surface_run else None,
+                delay_run=args.delay_run.resolve() if args.delay_run else None,
+                haspi_run=args.haspi_run.resolve() if args.haspi_run else None,
+                gain_run=args.gain_run.resolve() if args.gain_run else None,
+                hrir=args.hrir, separations=tuple(args.separations),
+                fig2_delays_ms=tuple(args.fig2_delays), formats=tuple(args.formats))
             print(json.dumps([str(p) for p in paths], indent=2))
         elif args.command == "hrir-preflight":
             from .hrir_preflight import inspect_sofa, preflight
@@ -419,6 +452,10 @@ def main(argv: list[str] | None = None) -> None:
                 haspi_requirements=replace(
                     config.haspi_requirements, workers=args.workers
                 ),
+                sigma_robustness=replace(config.sigma_robustness, workers=args.workers),
+                impairment_surface=replace(config.impairment_surface, workers=args.workers),
+                delay_surface=replace(config.delay_surface, workers=args.workers),
+                gain_sweep=replace(config.gain_sweep, workers=args.workers),
             )
             separators = tuple(parse_separator_spec(value) for value in args.separator)
             path = run_campaign(

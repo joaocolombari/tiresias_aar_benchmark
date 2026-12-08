@@ -2,15 +2,17 @@
 # configs/pilot.yaml). Changes relative to the pilot, all prespecified:
 # - five HATS/microphone conditions (KEMAR, HEAD, DADEC, HBK ears in
 #   cross_hats_intra; HBK ears vs HBK BTE-front in hbk_microphone);
-# - separations every 20 degrees (9 instead of 18) for the sigma validation,
-#   control-delay and leakage analyses; the analytical policy is continuous in
-#   separation, so this halves cost without changing the decision rule;
-# - HASPI disabled here (complementary; ~6 h per HATS on 8 cores). The KEMAR
-#   pilot keeps its HASPI result; a reduced multi-HATS HASPI run is a separate job;
-# - sigma_robustness disabled (run locally: configs/sigma_robustness_local.yaml).
-# Three dyads x seven styles remain an implementation-scale sample, not the
-# precision-planned definitive test set.
-experiment_id: jaes_multihats_001
+# - separations every 20 degrees (9 instead of 18) everywhere; the analytical
+#   policy is continuous in separation;
+# - reduced HASPI: Bisgaard N4 and S2 (median profile of each family), 60 and
+#   180 degrees;
+# - sigma_robustness (6 sigma multipliers, G = 10 dB) and gain_sweep
+#   (G in {6, 10, 15, 20} dB + reinforcement only, analytical sigma), regular
+#   style only;
+# - MBSTOI reference: clean target on the direct-path clock (no realignment).
+# Three dyads x seven styles (regular only in the two robustness studies) remain
+# an implementation-scale sample, not the precision-planned definitive test set.
+experiment_id: jaes_multihats_002
 seed: 20261202
 
 paths:
@@ -136,11 +138,13 @@ system_requirements:
   workers: 0
 
 haspi_requirements:
-  enabled: false
+  # Reduced multi-HATS HASPI: one representative profile per Bisgaard family
+  # (N4 = median of N1-N7, flat/moderately sloping; S2 = median of S1-S3, steep).
+  enabled: true
   audiogram_csv: "../src/aar_benchmark/resources/bisgaard_2010_audiograms.csv"
-  profiles: [NH, N1, N3, N5, S1, S2]
+  profiles: [N4, S2]
   presentation_level_db_spl: 65
-  source_separations_deg: [60, 120, 180]
+  source_separations_deg: [60, 180]
   control_delays_ms: [0, 20, 40]
   angular_velocities_deg_s: [30, 60, 120]
   separator_sdr_db: [.inf, 20, 10, 5, 0]
@@ -154,16 +158,17 @@ oracles:
 
 sigma_robustness:
   # Degradation of the analytical circular sigma under joint source-estimate
-  # delay x symmetric leakage. Sigma candidates are multipliers of the analytical
-  # optimum; the empirical best is a reference only, never an operational lookup.
-  # Disabled in the pilot: ~132k MBSTOI calls; run explicitly with sigma-robustness.
-  enabled: false
-  speech_styles: [regular, loud, whisper, slow, fast, lowpitch, highpitch]
+  # delay x symmetric leakage at the frozen G = 10 dB. Sigma candidates are
+  # multipliers of the analytical optimum; the empirical best is a reference
+  # only. MBSTOI reference: clean target on the direct-path clock.
+  # Regular style only (implementation-scale; styles are within-dyad repeats).
+  enabled: true
+  speech_styles: [regular]
   pairs_per_style: 3
   pair_selection_mode: reuse_sigma_validation
   evaluation_duration_s: 4.0
-  source_separations_deg: [60, 120, 180]
-  head_angle_step_deg: 10
+  source_separations_deg: [20, 40, 60, 80, 100, 120, 140, 160, 180]
+  head_angle_step_deg: 20
   interferer_sides: [-1, 1]
   estimate_delays_ms: [0, 5, 10, 20, 40]
   leakage_sdr_db: [.inf, 20, 10]
@@ -171,4 +176,26 @@ sigma_robustness:
   practical_margin: 0.01
   bootstrap_samples: 5000
   bootstrap_seed: 20261206
+  workers: 0
+
+gain_sweep:
+  # Gain ceiling G (dB) at the analytical sigma: g = 10^(G a / 20). G = 10 dB is
+  # the frozen protocol; "reinforcement only" drops the direct path at G = 10 dB.
+  # Written under <run>/gain_sweep. Same MBSTOI reference as above.
+  enabled: true
+  speech_styles: [regular]
+  pairs_per_style: 3
+  pair_selection_mode: reuse_sigma_validation
+  evaluation_duration_s: 4.0
+  source_separations_deg: [20, 40, 60, 80, 100, 120, 140, 160, 180]
+  head_angle_step_deg: 20
+  interferer_sides: [-1, 1]
+  estimate_delays_ms: [0, 5, 10, 20, 40]
+  leakage_sdr_db: [.inf, 20, 10]
+  sigma_multipliers: [1.0]
+  maximum_gains_db: [6, 10, 15, 20]
+  include_reinforcement_only: true
+  practical_margin: 0.01
+  bootstrap_samples: 5000
+  bootstrap_seed: 20261207
   workers: 0

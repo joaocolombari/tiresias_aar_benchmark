@@ -228,6 +228,11 @@ def run_campaign(
     if config.sigma_robustness.enabled:
         LOGGER.info("running resumable estimate-delay x leakage sigma-robustness study")
         run_sigma_robustness(config, run_dir)
+    for study in ("impairment_surface", "delay_surface", "gain_sweep"):
+        settings = getattr(config, study)
+        if settings.enabled:
+            LOGGER.info("running resumable %s study at the analytical sigma", study)
+            run_sigma_robustness(replace(config, sigma_robustness=settings), run_dir / study)
     if config.haspi_requirements.enabled:
         LOGGER.info("running resumable HASPI analyses without hearing-aid processing")
         run_haspi_requirements(config, run_dir, stage="all")

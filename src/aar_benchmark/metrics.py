@@ -64,6 +64,10 @@ def haspi_score(
     try:
         from clarity.evaluator.haspi import haspi_v2
         from clarity.utils.audiogram import Audiogram
+
+        from .fast_haspi import install as _install_fast_haspi
+
+        _install_fast_haspi()  # FFT envelope filter, numerically identical to clarity's
     except ModuleNotFoundError as error:
         raise RuntimeError(
             "HASPI dependencies are missing. On Windows run "
@@ -152,7 +156,9 @@ def mbstoi_score(
     grid_coarseness: int,
 ) -> float:
     try:
-        from clarity.evaluator.mbstoi import mbstoi
+        import clarity.evaluator.mbstoi  # noqa: F401  (parameters and helpers)
+
+        from .fast_mbstoi import mbstoi  # vectorised, numerically identical to clarity's
     except ModuleNotFoundError as error:
         raise RuntimeError(
             "MBSTOI requires the intelligibility extra: "

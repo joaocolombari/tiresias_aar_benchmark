@@ -17,6 +17,7 @@ import pandas as pd
 from .datasets import load_speech_segment
 from .metrics import HaspiFunction, haspi_ear_scores, haspi_score, load_bisgaard_audiograms
 from .models import BenchmarkConfig, HrirConfiguration
+from .oracles import oracle_estimates
 from .sigma_intelligibility import _ProgressBar, StylePair, select_ears_style_pairs
 from .spatial import HrirDatabase, unique_mirrored_sides
 from .spatial import load_hrir
@@ -407,6 +408,74 @@ def evaluate_haspi_separator_pair(
     return pd.DataFrame(rows)
 
 
+def evaluate_haspi_estimate_delay_pair(
+    config: BenchmarkConfig,
+    pair: StylePair,
+    hrir_configuration: HrirConfiguration,
+    metric: HaspiFunction = haspi_score,
+    progress: ProgressFunction | None = None,
+) -> pd.DataFrame:
+    """HASPI vs source-estimate delay tau with ideal separation (ORACLE_D).
+
+    Same static scene, policy and gains as the separator stage; the source
+    estimates are the clean rendered sources delayed by tau, added to the
+    direct scene. tau = 0 is ORACLE0. Reference: clean rendered target on the
+    direct-path clock.
+    """
+    settings = config.system_requirements
+    audiograms = load_bisgaard_audiograms(
+        config.haspi_requirements.audiogram_csv,
+        config.haspi_requirements.profiles,
+    )
+    rate = config.audio.sample_rate_hz
+    sample_count = int(round(settings.evaluation_duration_s * rate))
+    mono_target = load_speech_segment(pair.target, config)[:sample_count]
+    mono_interferer = load_speech_segment(pair.interferer, config)[:sample_count]
+    sample_count = min(len(mono_target), len(mono_interferer))
+    mono_target = mono_target[:sample_count]
+    mono_interferer = mono_interferer[:sample_count]
+    hrir = load_hrir(hrir_configuration.sofa_path, hrir_configuration.receiver_indices, rate)
+    rows: list[dict[str, Any]] = []
+    for separation_deg in config.haspi_requirements.source_separations_deg:
+        sigma_deg = _policy_sigma_deg(config, separation_deg)
+        for interferer_side in unique_mirrored_sides(separation_deg, settings.interferer_sides):
+            interferer_azimuth = float(interferer_side * separation_deg)
+            target = _static_binaural(mono_target, hrir, 0.0, config)
+            interferer = _static_binaural(mono_interferer, hrir, interferer_azimuth, config)
+            unprocessed = target + interferer
+            target_gain = float(_gain_vector(0.0, np.array([0.0]), sigma_deg,
+                                             config.attention.maximum_gain_db)[0])
+            interferer_gain = float(_gain_vector(interferer_azimuth, np.array([0.0]), sigma_deg,
+                                                 config.attention.maximum_gain_db)[0])
+            ideal = target_gain * target + interferer_gain * interferer
+            unprocessed_cache = _score_cache(target, unprocessed, config, audiograms, metric, progress)
+            ideal_cache = _score_cache(target, ideal, config, audiograms, metric, progress)
+            for delay_ms in config.haspi_requirements.estimate_delays_ms:
+                delay_samples = int(round(delay_ms * rate / 1000.0))
+                if delay_samples == 0:
+                    output = ideal
+                else:
+                    estimate_t, estimate_i = oracle_estimates(target, interferer, delay_samples, math.inf)
+                    output = (unprocessed + (target_gain - 1.0) * estimate_t
+                              + (interferer_gain - 1.0) * estimate_i)
+                for profile_row in _profile_metrics(target, unprocessed, ideal, output, config,
+                                                    audiograms, metric, unprocessed_cache,
+                                                    ideal_cache, progress):
+                    rows.append({
+                        "pair_id": pair.pair_id,
+                        "speech_style": pair.style,
+                        "hats": hrir_configuration.hats,
+                        "microphone": hrir_configuration.microphone,
+                        "hrir_configuration": hrir_configuration.label,
+                        "source_separation_deg": separation_deg,
+                        "sigma_deg": sigma_deg,
+                        "interferer_side": interferer_side,
+                        "estimate_delay_ms": float(delay_ms),
+                        **profile_row,
+                    })
+    return pd.DataFrame(rows)
+
+
 def _sdr_values_from_mbstoi(
     run_dir: Path,
     config: BenchmarkConfig,
@@ -460,6 +529,8 @@ def _checkpoint_token(
         "sdr_values": sdr_values if kind == "separator" else None,
         "implementation": implementation("haspi_requirements", "metrics"),
     }
+    if kind == "estimate_delay":
+        scientific_settings["estimate_delays"] = config.haspi_requirements.estimate_delays_ms
     digest = fingerprint(scientific_settings)[:16]
     return f"{kind}__{pair.pair_id}__{hrir.label.replace(':', '_')}__{digest}"
 
@@ -483,6 +554,8 @@ def _evaluate_task(
         return kind, evaluate_haspi_separator_pair(
             config, pair, hrir, sdr_values, progress=progress
         )
+    if kind == "estimate_delay":
+        return kind, evaluate_haspi_estimate_delay_pair(config, pair, hrir, progress=progress)
     raise ValueError(f"unknown HASPI task: {kind}")
 
 
@@ -506,6 +579,9 @@ def _call_count(
                 * len(config.haspi_requirements.angular_velocities_deg_s)
                 * conditions
             )
+        elif kind == "estimate_delay":
+            delays = config.haspi_requirements.estimate_delays_ms
+            total += side_count * (2 + sum(not np.isclose(d, 0.0) for d in delays))
         else:
             values = (sdr_values or {}).get(float(separation), ())
             conditions = 2 + sum(np.isfinite(value) for value in values)
@@ -638,8 +714,10 @@ def run_haspi_requirements(
     if not config.haspi_requirements.enabled:
         raise ValueError("haspi_requirements.enabled is false")
     configure_cache(run_dir)
-    if stage not in {"control", "separator", "all"}:
-        raise ValueError("HASPI stage must be control, separator or all")
+    if stage not in {"control", "separator", "estimate_delay", "all"}:
+        raise ValueError("HASPI stage must be control, separator, estimate_delay or all")
+    if stage == "estimate_delay" and not config.haspi_requirements.estimate_delays_ms:
+        raise ValueError("haspi_requirements.estimate_delays_ms is empty")
     if not config.haspi_requirements.audiogram_csv.is_file():
         raise FileNotFoundError(config.haspi_requirements.audiogram_csv)
     pairs = _system_pairs(config)
@@ -648,7 +726,11 @@ def run_haspi_requirements(
         if stage in {"separator", "all"}
         else None
     )
-    kinds = ("control", "separator") if stage == "all" else (stage,)
+    if stage == "all":
+        kinds = ("control", "separator") + (
+            ("estimate_delay",) if config.haspi_requirements.estimate_delays_ms else ())
+    else:
+        kinds = (stage,)
     checkpoint_dir = run_dir / "checkpoints" / "haspi_requirements"
     checkpoint_dir.mkdir(parents=True, exist_ok=True)
     parts: dict[str, list[pd.DataFrame]] = {kind: [] for kind in kinds}
@@ -721,6 +803,11 @@ def run_haspi_requirements(
                     frame = evaluate_haspi_control_pair(
                         config, pair, hrir, metric=metric, progress=callback
                     )
+                elif kind == "estimate_delay":
+                    result_kind = kind
+                    frame = evaluate_haspi_estimate_delay_pair(
+                        config, pair, hrir, metric=metric, progress=callback
+                    )
                 else:
                     if sdr_values is None:
                         raise ValueError("separator HASPI evaluation requires SDR values")
@@ -744,11 +831,11 @@ def run_haspi_requirements(
     summaries: dict[str, pd.DataFrame] = {}
     for kind in kinds:
         trials = pd.concat(parts[kind], ignore_index=True)
-        conditions = (
-            ["angular_velocity_deg_s", "control_delay_ms"]
-            if kind == "control"
-            else ["separator_sdr_db"]
-        )
+        conditions = {
+            "control": ["angular_velocity_deg_s", "control_delay_ms"],
+            "separator": ["separator_sdr_db"],
+            "estimate_delay": ["estimate_delay_ms"],
+        }[kind]
         pair_scores = _pair_average(trials, conditions)
         summary = _summarize(pair_scores, conditions, config)
         write_comparison_groups(config, summary, metrics_dir / f"haspi_{kind}_comparison_groups.csv")

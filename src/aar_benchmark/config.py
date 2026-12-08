@@ -39,16 +39,23 @@ def _positive(value: Any, name: str) -> float:
     return number
 
 
+# Engine blocks sharing the sigma-robustness implementation; all but the first
+# write into a subdirectory of the run named after the block.
+ROBUSTNESS_STUDIES = ("sigma_robustness", "impairment_surface", "delay_surface", "gain_sweep")
+
+
 def load_config(path: str | Path) -> BenchmarkConfig:
     config = _load_config(path)
     raw = yaml.safe_load(Path(path).resolve().read_text(encoding="utf-8")) or {}
-    robustness = _parse_sigma_robustness(
-        _mapping(raw.get("sigma_robustness", {}), "sigma_robustness"),
-        config.system_requirements,
-        config.spatial_envelope.source_separations_deg,
-        config.audio.segment_duration_s,
-    )
-    return replace(config, sigma_robustness=robustness)
+    blocks = {}
+    for name in ROBUSTNESS_STUDIES:
+        blocks[name] = _parse_sigma_robustness(
+            _mapping(raw.get(name, {}), name),
+            config.system_requirements,
+            config.spatial_envelope.source_separations_deg,
+            config.audio.segment_duration_s,
+        )
+    return replace(config, **blocks)
 
 
 def _load_config(path: str | Path) -> BenchmarkConfig:
@@ -387,6 +394,10 @@ def _load_config(path: str | Path) -> BenchmarkConfig:
         haspi.get("bootstrap_seed", requirement_bootstrap_seed + 1)
     )
     haspi_workers = int(haspi.get("workers", 0))
+    haspi_estimate_delays = tuple(sorted({float(v) for v in haspi.get("estimate_delays_ms", [])}))
+    if haspi_estimate_delays and (0.0 not in haspi_estimate_delays or any(
+            v < 0 or not math.isfinite(v) for v in haspi_estimate_delays)):
+        raise ConfigError("haspi_requirements.estimate_delays_ms must be finite, non-negative and include 0")
     if haspi_bootstrap_samples < 100:
         raise ConfigError("haspi_requirements.bootstrap_samples must be at least 100")
     if haspi_workers < 0:
@@ -536,6 +547,7 @@ def _load_config(path: str | Path) -> BenchmarkConfig:
             bootstrap_samples=haspi_bootstrap_samples,
             bootstrap_seed=haspi_bootstrap_seed,
             workers=haspi_workers,
+            estimate_delays_ms=haspi_estimate_delays,
         ),
     )
 
@@ -567,11 +579,9 @@ def _parse_sigma_robustness(
         leakage_sdr_db=tuple(sorted(set(floats("leakage_sdr_db", defaults.leakage_sdr_db)),
                                     key=lambda v: (not math.isinf(v), -v))),
         sigma_multipliers=tuple(sorted(set(floats("sigma_multipliers", defaults.sigma_multipliers)))),
-        reinforcement_scales=tuple(sorted(set(floats("reinforcement_scales",
-                                                     defaults.reinforcement_scales)))),
-        reference_alignments=tuple(dict.fromkeys(
-            str(v).strip().lower() for v in raw.get("reference_alignments",
-                                                    list(defaults.reference_alignments)))),
+        maximum_gains_db=tuple(sorted(set(floats("maximum_gains_db", defaults.maximum_gains_db)))),
+        sigma_values_deg=tuple(sorted(set(floats("sigma_values_deg", defaults.sigma_values_deg)))),
+        include_reinforcement_only=bool(raw.get("include_reinforcement_only", False)),
         practical_margin=float(raw.get("practical_margin", defaults.practical_margin)),
         bootstrap_samples=int(raw.get("bootstrap_samples", requirements.bootstrap_samples)),
         bootstrap_seed=int(raw.get("bootstrap_seed", defaults.bootstrap_seed)),
@@ -600,13 +610,16 @@ def _parse_sigma_robustness(
     if 1.0 not in settings.sigma_multipliers or any(v <= 0 for v in settings.sigma_multipliers):
         raise ConfigError("sigma_robustness.sigma_multipliers must be positive and include 1.0")
     # A single multiplier (1.0) evaluates only the analytical policy, e.g. for a
-    # reinforcement-scale study; the width ranking is then trivial.
-    if not settings.reinforcement_scales or any(
-            not (math.isinf(v) or 0 < v) for v in settings.reinforcement_scales):
-        raise ConfigError("sigma_robustness.reinforcement_scales must be positive or .inf "
-                          "(lambda = 0 is UNPROC and is always evaluated)")
-    if "q0" not in settings.reference_alignments or set(settings.reference_alignments) - {"q0", "qd", "qstar"}:
-        raise ConfigError("sigma_robustness.reference_alignments must include q0 and use only q0, qd, qstar")
+    # gain-ceiling study; the width ranking is then trivial.
+    if any(not (math.isfinite(v) and v > 0) for v in settings.sigma_values_deg):
+        raise ConfigError("sigma_robustness.sigma_values_deg must be finite and positive")
+    if any(not (math.isfinite(v) and v > 0) for v in settings.maximum_gains_db):
+        raise ConfigError("sigma_robustness.maximum_gains_db must be finite and positive "
+                          "(G = 0 dB is UNPROC and is always evaluated)")
+    for legacy in ("reinforcement_scales", "reference_alignments"):
+        if legacy in raw:
+            raise ConfigError(f"sigma_robustness.{legacy} was removed; sweep maximum_gains_db and "
+                              "use the direct-path MBSTOI reference")
     if settings.practical_margin <= 0 or settings.bootstrap_samples < 100:
         raise ConfigError("sigma_robustness margin and bootstrap samples must be positive")
     return settings

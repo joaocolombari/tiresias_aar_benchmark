@@ -1,5 +1,5 @@
-# Local reinforcement-scale (lambda) and non-ideal-separator benefit study at the analytical sigma. Model prediction; not a paper-facing campaign.
-experiment_id: jaes_local_reinforcement_scale
+# Local gain-ceiling (G) sweep and non-ideal-separator benefit study at the analytical sigma. Model prediction (MBSTOI), not a listening test.
+experiment_id: jaes_local_gain_sweep
 seed: 20261202
 paths:
   ears_root: ../datasets/EARS
@@ -81,12 +81,10 @@ haspi_requirements:
 oracles:
   delay_ms: [0, 20]
   leakage_sdr_db: [.inf, 10, 0]
-sigma_robustness:
-  # y = x + lambda * sum (g_i - 1) xhat_i[n - tau]; lambda = 1 is the frozen
-  # protocol, .inf = reinforcement only (no direct path). lambda > 1 exceeds the
-  # +10 dB ceiling; MBSTOI being level invariant, it equals attenuating the
-  # direct path by 1/lambda. Sensitivity analysis, not a policy decision.
-  # B = Q - Q(UNPROC), L_delay, L_res reported under q0 (primary), qd and qstar.
+gain_sweep:
+  # Gain ceiling G (dB) at the analytical sigma; G = 10 dB is the frozen
+  # protocol and reinforcement only drops the direct path at G = 10 dB.
+  # MBSTOI reference: clean target on the direct-path clock.
   enabled: true
   speech_styles: [regular]
   pairs_per_style: 3
@@ -98,8 +96,8 @@ sigma_robustness:
   estimate_delays_ms: [0, 5, 10, 20, 40]
   leakage_sdr_db: [.inf, 20, 10]
   sigma_multipliers: [1.0]
-  reinforcement_scales: [0.5, 1.0, 1.5, 2.0, 3.0, 4.0, .inf]
-  reference_alignments: [q0, qd, qstar]
+  maximum_gains_db: [6, 10, 15, 20]
+  include_reinforcement_only: true
   practical_margin: 0.01
   bootstrap_samples: 2000
   bootstrap_seed: 20261207
