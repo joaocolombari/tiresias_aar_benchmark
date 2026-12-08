@@ -93,8 +93,10 @@ system_requirements:
   evaluation_duration_s: 4.0
   source_separations_deg: [10, 20, 30, 40, 50, 60, 70, 80, 90, 100, 110, 120, 130, 140, 150, 160, 170, 180]
   sigma_policy: analytical_circular
-  # Integer complete cycles, minimum evaluation_duration_s; natural speech only.
-  complete_cycles: true
+  # false = pilot_001 protocol (its HASPI/control tables are reused); with all
+  # seven styles only two local EARS speakers have sentences long enough for
+  # integer complete cycles, so true fails dyad selection on this corpus.
+  complete_cycles: false
   sigma_to_separation_ratio: 0.4
   interferer_sides: [-1, 1]
   control_delays_ms: [0, 20, 40, 80, 120, 160, 200]
