@@ -40,6 +40,7 @@ class HrirConfiguration:
     microphone: str
     sofa_path: Path
     receiver_indices: tuple[int, int]
+    comparison_groups: tuple[str, ...] = ("cross_hats_intra",)
 
     @property
     def label(self) -> str:
@@ -100,6 +101,7 @@ class SystemRequirementsConfig:
     bootstrap_samples: int
     bootstrap_seed: int
     workers: int
+    complete_cycles: bool = False
 
 
 @dataclass(frozen=True)
@@ -118,6 +120,31 @@ class HaspiRequirementsConfig:
 
 
 @dataclass(frozen=True)
+class SigmaRobustnessConfig:
+    enabled: bool = False
+    speech_styles: tuple[str, ...] = ("regular",)
+    pairs_per_style: int = 1
+    pair_selection_mode: str = "reuse_sigma_validation"
+    evaluation_duration_s: float = 4.0
+    source_separations_deg: tuple[float, ...] = (30.0, 60.0, 120.0, 180.0)
+    head_angle_step_deg: float = 10.0
+    interferer_sides: tuple[int, ...] = (-1, 1)
+    estimate_delays_ms: tuple[float, ...] = (0.0, 5.0, 10.0, 20.0, 40.0)
+    leakage_sdr_db: tuple[float, ...] = (float("inf"), 20.0, 10.0)
+    sigma_multipliers: tuple[float, ...] = (0.5, 0.75, 1.0, 1.25, 1.5, 2.0)
+    # Reinforcement scale lambda: y = x + lambda * sum (g_i - 1) xhat_i.
+    # 1.0 is the frozen protocol; inf means reinforcement only (no direct path).
+    reinforcement_scales: tuple[float, ...] = (1.0,)
+    # MBSTOI reference alignment: q0 (direct clock, primary), qd (reference
+    # shifted by the estimate delay) and qstar = max(q0 on common support, qd).
+    reference_alignments: tuple[str, ...] = ("q0",)
+    practical_margin: float = 0.01
+    bootstrap_samples: int = 5000
+    bootstrap_seed: int = 20261210
+    workers: int = 0
+
+
+@dataclass(frozen=True)
 class BenchmarkConfig:
     experiment_id: str
     seed: int
@@ -132,6 +159,7 @@ class BenchmarkConfig:
     attention: AttentionConfig
     oracle_conditions: tuple[OracleCondition, ...]
     spatial_envelope: SpatialEnvelopeConfig
+    frozen_manifest: Path | None = None
     sigma_intelligibility: SigmaIntelligibilityConfig = field(
         default_factory=lambda: SigmaIntelligibilityConfig(
             enabled=False,
@@ -187,6 +215,7 @@ class BenchmarkConfig:
             workers=0,
         )
     )
+    sigma_robustness: SigmaRobustnessConfig = field(default_factory=SigmaRobustnessConfig)
     haspi_requirements: HaspiRequirementsConfig = field(
         default_factory=lambda: HaspiRequirementsConfig(
             enabled=False,

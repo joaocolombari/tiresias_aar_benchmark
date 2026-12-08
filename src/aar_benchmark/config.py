@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import math
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -16,6 +17,7 @@ from .models import (
     SpatialConfig,
     SpatialEnvelopeConfig,
     SigmaIntelligibilityConfig,
+    SigmaRobustnessConfig,
     SystemRequirementsConfig,
 )
 
@@ -38,6 +40,18 @@ def _positive(value: Any, name: str) -> float:
 
 
 def load_config(path: str | Path) -> BenchmarkConfig:
+    config = _load_config(path)
+    raw = yaml.safe_load(Path(path).resolve().read_text(encoding="utf-8")) or {}
+    robustness = _parse_sigma_robustness(
+        _mapping(raw.get("sigma_robustness", {}), "sigma_robustness"),
+        config.system_requirements,
+        config.spatial_envelope.source_separations_deg,
+        config.audio.segment_duration_s,
+    )
+    return replace(config, sigma_robustness=robustness)
+
+
+def _load_config(path: str | Path) -> BenchmarkConfig:
     config_path = Path(path).resolve()
     raw = yaml.safe_load(config_path.read_text(encoding="utf-8"))
     root = _mapping(raw, "configuration")
@@ -133,16 +147,24 @@ def load_config(path: str | Path) -> BenchmarkConfig:
         microphone = str(row.get("microphone", "")).strip()
         if not hats or not microphone:
             raise ConfigError("each HRIR configuration needs hats and microphone names")
+        groups = tuple(row.get("comparison_groups", ["cross_hats_intra"]))
+        if not groups or set(groups) - {"cross_hats_intra", "hbk_microphone"}:
+            raise ConfigError("comparison_groups must use cross_hats_intra and/or hbk_microphone")
+        if "cross_hats_intra" in groups and "bte" in microphone.lower():
+            raise ConfigError("BTE cannot enter cross_hats_intra; use hbk_microphone")
         hrir_configurations.append(
             HrirConfiguration(
                 hats=hats,
                 microphone=microphone,
                 sofa_path=resolve(row.get("sofa_path")),
                 receiver_indices=receiver_indices,
+                comparison_groups=groups,
             )
         )
     if not hrir_configurations:
         raise ConfigError("spatial_envelope.hrir_configurations cannot be empty")
+    if len({h.label for h in hrir_configurations}) != len(hrir_configurations):
+        raise ConfigError("HRIR labels must be unique.")
 
     centers = tuple(float(value) for value in envelope.get("scene_centers_deg", []))
     separations = tuple(float(value) for value in envelope.get("source_separations_deg", []))
@@ -300,11 +322,6 @@ def load_config(path: str | Path) -> BenchmarkConfig:
             "system_requirements.pair_selection_mode must be reuse_sigma_validation or speaker_disjoint"
         )
     if requirements_enabled and intelligibility_enabled:
-        if requirement_pairs != pairs_per_style:
-            raise ConfigError(
-                "sigma_intelligibility and system_requirements must use the same "
-                "number of fixed speaker dyads"
-            )
         if requirement_styles != speech_styles:
             raise ConfigError(
                 "sigma_intelligibility and system_requirements must use the same "
@@ -318,9 +335,9 @@ def load_config(path: str | Path) -> BenchmarkConfig:
         raise ConfigError("system-requirements separations must appear in spatial_envelope")
     if sigma_ratio <= 0 or dynamic_hrir_step <= 0:
         raise ConfigError("system-requirements sigma ratio and HRIR step must be positive")
-    if requirement_sigma_policy not in {"analytical_circular", "fixed_ratio"}:
+    if requirement_sigma_policy != "analytical_circular":
         raise ConfigError(
-            "system_requirements.sigma_policy must be analytical_circular or fixed_ratio"
+            "The operational sigma policy is analytical_circular; alternative widths belong in validation."
         )
     if set(requirement_sides) - {-1, 1} or not requirement_sides:
         raise ConfigError("system_requirements.interferer_sides may contain only -1 and 1")
@@ -462,6 +479,7 @@ def load_config(path: str | Path) -> BenchmarkConfig:
             source_azimuth_range_deg=(azimuth_range[0], azimuth_range[1]),
             sigma_values_deg=sigmas,
         ),
+        frozen_manifest=resolve(speech["frozen_manifest"]) if speech.get("frozen_manifest") else None,
         sigma_intelligibility=SigmaIntelligibilityConfig(
             enabled=intelligibility_enabled,
             speech_styles=speech_styles,
@@ -504,6 +522,7 @@ def load_config(path: str | Path) -> BenchmarkConfig:
             bootstrap_samples=requirement_bootstrap_samples,
             bootstrap_seed=requirement_bootstrap_seed,
             workers=requirement_workers,
+            complete_cycles=bool(requirements.get("complete_cycles", False)),
         ),
         haspi_requirements=HaspiRequirementsConfig(
             enabled=haspi_enabled,
@@ -519,6 +538,78 @@ def load_config(path: str | Path) -> BenchmarkConfig:
             workers=haspi_workers,
         ),
     )
+
+
+def _parse_sigma_robustness(
+    raw: dict[str, Any],
+    requirements: SystemRequirementsConfig,
+    separations: tuple[float, ...],
+    duration_limit: float,
+) -> SigmaRobustnessConfig:
+    """Joint estimate-delay x leakage study of the analytical sigma policy."""
+    def floats(key: str, default: tuple[float, ...]) -> tuple[float, ...]:
+        return tuple(float(v) for v in raw.get(key, list(default)))
+
+    defaults = SigmaRobustnessConfig()
+    settings = SigmaRobustnessConfig(
+        enabled=bool(raw.get("enabled", False)),
+        speech_styles=tuple(str(v).strip().lower() for v in raw.get(
+            "speech_styles", list(requirements.speech_styles))),
+        pairs_per_style=int(raw.get("pairs_per_style", requirements.pairs_per_style)),
+        pair_selection_mode=str(raw.get(
+            "pair_selection_mode", requirements.pair_selection_mode)).strip().lower(),
+        evaluation_duration_s=float(raw.get(
+            "evaluation_duration_s", min(defaults.evaluation_duration_s, duration_limit))),
+        source_separations_deg=floats("source_separations_deg", defaults.source_separations_deg),
+        head_angle_step_deg=float(raw.get("head_angle_step_deg", defaults.head_angle_step_deg)),
+        interferer_sides=tuple(int(v) for v in raw.get("interferer_sides", [-1, 1])),
+        estimate_delays_ms=tuple(sorted(set(floats("estimate_delays_ms", defaults.estimate_delays_ms)))),
+        leakage_sdr_db=tuple(sorted(set(floats("leakage_sdr_db", defaults.leakage_sdr_db)),
+                                    key=lambda v: (not math.isinf(v), -v))),
+        sigma_multipliers=tuple(sorted(set(floats("sigma_multipliers", defaults.sigma_multipliers)))),
+        reinforcement_scales=tuple(sorted(set(floats("reinforcement_scales",
+                                                     defaults.reinforcement_scales)))),
+        reference_alignments=tuple(dict.fromkeys(
+            str(v).strip().lower() for v in raw.get("reference_alignments",
+                                                    list(defaults.reference_alignments)))),
+        practical_margin=float(raw.get("practical_margin", defaults.practical_margin)),
+        bootstrap_samples=int(raw.get("bootstrap_samples", requirements.bootstrap_samples)),
+        bootstrap_seed=int(raw.get("bootstrap_seed", defaults.bootstrap_seed)),
+        workers=int(raw.get("workers", 0)),
+    )
+    if not settings.enabled:
+        return settings
+    if settings.pairs_per_style < 1 or not settings.speech_styles:
+        raise ConfigError("sigma_robustness needs speech styles and at least one dyad")
+    if settings.pair_selection_mode not in {"reuse_sigma_validation", "speaker_disjoint"}:
+        raise ConfigError("sigma_robustness.pair_selection_mode is invalid")
+    if not 0 < settings.evaluation_duration_s <= duration_limit:
+        raise ConfigError("sigma_robustness duration must fit within the audio segment")
+    if not settings.source_separations_deg or any(v not in separations for v in settings.source_separations_deg):
+        raise ConfigError("sigma_robustness separations must appear in spatial_envelope")
+    if settings.head_angle_step_deg <= 0:
+        raise ConfigError("sigma_robustness.head_angle_step_deg must be positive")
+    if set(settings.interferer_sides) - {-1, 1} or not settings.interferer_sides:
+        raise ConfigError("sigma_robustness.interferer_sides may contain only -1 and 1")
+    if 0.0 not in settings.estimate_delays_ms or any(
+            v < 0 or not math.isfinite(v) for v in settings.estimate_delays_ms):
+        raise ConfigError("sigma_robustness.estimate_delays_ms must be finite, non-negative and include 0")
+    if not any(math.isinf(v) for v in settings.leakage_sdr_db) or any(
+            not (math.isinf(v) or v >= 0) for v in settings.leakage_sdr_db):
+        raise ConfigError("sigma_robustness.leakage_sdr_db must include .inf and be non-negative")
+    if 1.0 not in settings.sigma_multipliers or any(v <= 0 for v in settings.sigma_multipliers):
+        raise ConfigError("sigma_robustness.sigma_multipliers must be positive and include 1.0")
+    # A single multiplier (1.0) evaluates only the analytical policy, e.g. for a
+    # reinforcement-scale study; the width ranking is then trivial.
+    if not settings.reinforcement_scales or any(
+            not (math.isinf(v) or 0 < v) for v in settings.reinforcement_scales):
+        raise ConfigError("sigma_robustness.reinforcement_scales must be positive or .inf "
+                          "(lambda = 0 is UNPROC and is always evaluated)")
+    if "q0" not in settings.reference_alignments or set(settings.reference_alignments) - {"q0", "qd", "qstar"}:
+        raise ConfigError("sigma_robustness.reference_alignments must include q0 and use only q0, qd, qstar")
+    if settings.practical_margin <= 0 or settings.bootstrap_samples < 100:
+        raise ConfigError("sigma_robustness margin and bootstrap samples must be positive")
+    return settings
 
 
 def validate_paths(config: BenchmarkConfig) -> list[str]:

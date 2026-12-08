@@ -1037,22 +1037,21 @@ def generate_figures(
         )
     )
     if sigma_intelligibility is not None:
-        outputs.extend(
-            _save(
-                _plot_sigma_intelligibility(*sigma_intelligibility),
-                figures_dir / "sigma_intelligibility_validation",
-                normalized_formats,
-                overwrite,
-            )
-        )
+        pairs, ranking = sigma_intelligibility
+        for label in sorted(ranking["hrir_configuration"].unique()):
+            suffix = "" if ranking["hrir_configuration"].nunique() == 1 else "_" + _configuration_slug(label)
+            outputs.extend(_save(
+                _plot_sigma_intelligibility(
+                    pairs.loc[pairs["hrir_configuration"] == label],
+                    ranking.loc[ranking["hrir_configuration"] == label]),
+                figures_dir / f"sigma_intelligibility_validation{suffix}",
+                normalized_formats, overwrite))
     if spatial["hrir_configuration"].nunique() >= 2:
         outputs.extend(
             _save(
                 _plot_spatial_hats(
                     spatial,
-                    sigma_intelligibility[1]
-                    if sigma_intelligibility is not None
-                    else sigma_policy,
+                    sigma_policy,
                 ),
                 figures_dir / "spatial_hats_microphones",
                 normalized_formats,

@@ -14,6 +14,85 @@ The complete scientific scope, conditions and open decisions are maintained in
 [`docs/jaes/RESEARCH_PLAN.md`](docs/jaes/RESEARCH_PLAN.md). Methodological notes
 should be consolidated there until the manuscript is created.
 
+### Current execution contract
+
+Use a **new run-id** for this revision. Earlier pilot outputs remain evidence of
+the earlier method and are not silently reused. Preparation compatibility,
+content hashes, metric versions and cell-level atomic caches now govern resume.
+
+The experiment hierarchy is **controller envelope → analytical circular sigma
+policy → MBSTOI validation → temporal requirements → leakage requirements →
+real separators**. HASPI complements control-delay and leakage evaluation only.
+All operational stages use the analytical circular optimum, not an empirical
+MBSTOI lookup table. “Attention” is a geometric control proxy.
+
+Fast real-model and grid validation (one-hour budget):
+
+```bash
+python -m aar_benchmark validate-local \
+  --config configs/validation.yaml \
+  --output outputs/local_validation_v2 \
+  --max-seconds 3600
+```
+
+A failed audit exits nonzero; passing validates only its recorded grid. The
+full campaign is not launched by this command. For a larger audit, use the
+versioned `configs/validation_overnight.yaml` with an explicit budget and an
+exhaustive sigma reference:
+
+```bash
+python -m aar_benchmark validate-local \
+  --config configs/validation_overnight.yaml \
+  --output outputs/local_validation_overnight_v1 \
+  --max-seconds 43200 \
+  --dense-angle-step 5 \
+  --dense-sigma-step 2
+```
+
+`--dense-sigma-step` replaces the configured sigma values with a uniform
+exhaustive grid for the dense reference; the default compares against the
+configured values plus the analytical optimum. The dense head step must be no
+coarser than the reduced search step (currently 20 degrees), otherwise the
+score difference reflects angular quadrature rather than the sigma reduction;
+the command rejects such a configuration. The dense reference always includes
+the reduced winner, so regret is defined even when it lies off the uniform grid. The overnight configuration has
+four within-dyad styles but only one local dyad, because six speakers cannot
+form two dyads plus training and test partitions. Its result therefore audits
+the grid, not population precision.
+
+Plan test precision from development-only paired differences:
+
+```bash
+python -m aar_benchmark precision-plan \
+  --input outputs/<development-run>/metrics/sigma_policy_contrasts.csv \
+  --metric paired_policy_loss \
+  --output outputs/precision_plan.json \
+  --half-width 0.005 --margin 0.01 --max-dyads 50
+```
+
+The result is a variance-based planning approximation, not proof that 30 dyads
+are enough. Frozen validation/test comparators and an adequate independent
+sample are required for confirmatory noninferiority. Bootstrap repetitions
+cannot replace independent dyads.
+
+Before definitive training/evaluation, set `pair_selection_mode: speaker_disjoint`,
+choose the test count from the precision plan, then freeze shared partitions:
+
+```bash
+python -m aar_benchmark freeze-manifests \
+  --config configs/<definitive>.yaml --output outputs/frozen_speech.json
+```
+
+Set `speech.frozen_manifest` in that configuration to the manifest path (relative
+to its YAML). Brian must use its training speakers and exclude every validation/
+test speaker. The six-speaker pilot cannot supply three validation dyads plus
+an independent test cohort and training set.
+
+HATS entries have `comparison_groups: [cross_hats_intra]` for ear microphones.
+For HBK ear microphones use `[cross_hats_intra, hbk_microphone]`; HBK BTE uses
+`[hbk_microphone]`. Receiver indices must be verified, not guessed. Rankings and
+uncertainty stay separate per HATS/microphone; group CSVs are comparison views.
+
 ## Repository State
 
 The completed SOBRAC implementation, measurements and reports are preserved on
@@ -203,6 +282,47 @@ real separator adaptors.
 The `--overwrite` option deliberately replaces a complete generated run. It is
 never implied.
 
+### Multi-HATS server campaign (no real separators)
+
+`configs/server_multihats.yaml` runs the same campaign over KEMAR, HEAD
+acoustics, DADEC, B&K ears (`cross_hats_intra`) and B&K ears versus the B&K
+front BTE pair (`hbk_microphone`), with separations every 20 degrees and HASPI
+disabled. `campaign` first runs `hrir-preflight` (receiver map,
+lateralization, direction grid and comparison groups) and refuses to start if
+it fails. The smoke download now also fetches every SOFA referenced by the
+configuration. On the Windows server:
+
+```powershell
+python -m aar_benchmark data-download-smoke --config configs/server_multihats.yaml
+python -m aar_benchmark hrir-preflight --config configs/server_multihats.yaml
+python -m aar_benchmark campaign `
+  --config configs/server_multihats.yaml `
+  --run-id jaes_multihats_001 `
+  --workers 8 `
+  --log-file outputs\logs\jaes_multihats_001.log
+```
+
+Planning estimate at the throughput measured on an 8-core Mac (about 3.6
+MBSTOI calls/s/core for 2 s and 1.8 for 4 s signals): roughly 2.5-3 h for the
+sigma validation and 2 h for the control/leakage analyses, i.e. about 5 h on
+8 workers. Measure the first stage on the server before relying on it.
+
+### Sigma robustness, reinforcement scale and report
+
+`sigma-robustness` evaluates the estimate-delay x leakage x sigma-multiplier
+grid (and optionally the reinforcement scale lambda and the Q0/QD/Q* MBSTOI
+alignments); tasks are split per dyad, HATS and separation and checkpointed.
+`robustness-report` turns one or two such runs into figures and tables:
+
+```bash
+python -m aar_benchmark sigma-robustness --config configs/sigma_robustness_local.yaml \
+  --run-dir outputs/sigma_robustness_local_v1 --workers 8
+python -m aar_benchmark sigma-robustness --config configs/reinforcement_scale_local.yaml \
+  --run-dir outputs/reinforcement_scale_local_v1 --workers 8
+python -m aar_benchmark robustness-report --sigma-run outputs/sigma_robustness_local_v1 \
+  --lambda-run outputs/reinforcement_scale_local_v1 --output outputs/jaes_overnight_report/figures
+```
+
 ## Phase A: Spatial Envelope And Controlled Oracles
 
 This phase is independent of every real separator and has three analyses.
@@ -253,13 +373,16 @@ Outputs are `metrics/sigma_physical_envelope.csv`,
 `sigma_experiment_results.md`.
 
 The pilot now adds a rendered-speech validation stage. It deterministically
-selects three speaker-disjoint dyads and repeats each dyad in the seven lexical
-EARS production styles available in the smoke subset: `regular`, `loud`,
-`whisper`, `slow`, `fast`, `lowpitch` and `highpitch`. This produces three
-independent dyad units and 21 within-dyad style conditions. Nonverbal,
-vegetative and melodic recordings are
-excluded because they do not provide a meaningful speech-intelligibility
-reference.
+selects three fixed speaker dyads and repeats each dyad in the seven lexical
+EARS production styles used by the pilot: `regular`, `loud`, `whisper`, `slow`,
+`fast`, `lowpitch` and `highpitch`. This produces three independent dyad units
+and 21 within-dyad style conditions. Nonverbal, vegetative and melodic
+recordings are excluded because they do not provide a meaningful
+speech-intelligibility reference. With integer complete control cycles this
+selection additionally requires at least 12 s of natural speech in every
+requested style, which the locally downloaded subset does not provide for all
+seven styles. The checked-in pilot therefore cannot run on that subset; use
+`configs/validation.yaml` locally and the full corpus for the pilot.
 
 The controller stage covers separations from 10 to 180 degrees in 10-degree
 steps and sigma from 2 to 90 degrees in 2-degree steps. At 180 degrees, the two
@@ -287,18 +410,21 @@ The MBSTOI stage produces
 `metrics/sigma_intelligibility_ranking.csv`,
 `metrics/sigma_intelligibility_convergence.csv`,
 `sigma_intelligibility_summary.json` and
-`sigma_intelligibility_results.md`. A sigma is marked practically equivalent
-to the best candidate in the configured grid when its mean MBSTOI is within
-the configurable 0.01 margin and its confidence interval overlaps that of the
-winner. This is predicted binaural intelligibility, not a human listening test. Temporal
+`sigma_intelligibility_results.md`. Noninferiority uses the upper 95% bound of
+paired dyad loss relative to the empirical winner, with a configurable 0.01
+margin. Practical equivalence additionally requires the lower bound to exceed
+-0.01. Neither test uses overlap of marginal confidence intervals. Development
+comparisons against a winner selected on the same data are not confirmatory
+held-out evidence. This is predicted binaural intelligibility, not a listening test. Temporal
 misalignment remains a separate experiment.
 
 The reduced search is audited automatically at 60 degrees using the same three
 dyads and all configured within-dyad styles, every sigma in 2-degree steps and
 a 2-degree head-angle grid. The audit reports the exhaustive and adaptive winners and the
 MBSTOI loss caused by the adaptive choice. It passes when that loss is no more
-than 0.005. This preserves the pair count used in the principal analysis while
-reducing redundant parameter evaluations by about 60%.
+than 0.005 for every configured HATS. Failure stops the analysis. The additional
+`validate-local` command audits several prespecified sentinel separations;
+efficiency gains must be measured rather than assumed to be 60%.
 
 The complete MBSTOI grid is intentionally a server-scale analysis. It can be
 run or resumed independently after the geometric sigma files have been
@@ -310,10 +436,11 @@ python -m aar_benchmark sigma-intelligibility \
   --run-dir outputs/<run-id>
 ```
 
-One atomic checkpoint is written after every completed speech pair and HATS
+One atomic table checkpoint is written after every completed speech pair and HATS
 configuration under `checkpoints/sigma_intelligibility/`. Repeating the command
 with the same configuration loads those checkpoints; changing any material
-analysis setting produces a different checkpoint fingerprint.
+analysis setting produces a different checkpoint fingerprint. Content-addressed
+scalar metric checkpoints also preserve completed cells inside interrupted tasks.
 
 In an interactive terminal, the coarse, refinement and convergence stages each
 display a weighted progress bar based on completed MBSTOI calls. It advances
@@ -331,9 +458,10 @@ width, HATS and microphone configuration. For every geometry it records:
 - input and output TIR for the left ear, right ear and binaural energy sum;
 - better-ear and worse-ear output TIR.
 
-The HATS/microphone comparison is conditioned on the MBSTOI-selected sigma for
-each source separation. Runs without the MBSTOI validation fall back to the
-geometry-selected policy. No fixed 30-degree slice is used.
+The operational HATS/microphone comparison uses the frozen analytical circular
+policy. Empirical MBSTOI winners are validation references only. The older
+spatial-envelope grid is a mechanistic diagnostic, not the factorial separator
+interchange manifest.
 
 `delta_tir_db` is the difference between the target and interferer gains. With
 perfect scalar source objects it depends on geometry and sigma, but not on the
@@ -488,16 +616,24 @@ results.
 
 The checked-in `pilot.yaml` uses three fixed speaker dyads repeated across the
 seven EARS speech styles used by sigma validation. Styles are averaged within
-dyad, leaving three independent pilot units. This `reuse_sigma_validation` mode is necessary for the local
-subset because it has no second speaker-disjoint set spanning every style. A
-full EARS campaign should change `pair_selection_mode` to `speaker_disjoint`.
-The selected files and speaker identities are recorded in
-`metrics/system_requirements_pairs.csv`.
+dyad, leaving three independent pilot units. This `reuse_sigma_validation` mode
+is necessary for the reduced corpus because six speakers cannot supply both
+three validation dyads and disjoint training/test partitions. A full EARS
+campaign should change `pair_selection_mode` to `speaker_disjoint` and freeze
+the partitions with `freeze-manifests`. The selected files and speaker
+identities are recorded in `metrics/system_requirements_pairs.csv`.
 
-In the currently downloaded subset, the 21 style-conditioned observations come
-from six speakers arranged as three fixed dyads. Reports therefore label this
-configuration as a local pilot; its bootstrap interval is not the definitive
-population uncertainty.
+**Local corpus limit (measured on 2026-12-07).** The downloaded subset has six
+speakers and 72 `regular` files, but only two speakers (`p002`, `p103`) have at
+least 12 s of natural `fast` speech (maximum 14.28 s) and five have at least
+12 s of `highpitch`. Since `complete_cycles: true` with a 180-degree separation
+at 30 deg/s requires 12 s in every requested style, `select_ears_style_pairs`
+raises `EARS subset needs 6 speakers ... found 2` for `configs/pilot.yaml`.
+This is an intentional fail-closed check, not a numerical bug: the pilot
+requires the full EARS corpus, or a versioned subset configuration with fewer
+styles and dyads that is reported as such. Any run on six speakers remains a
+local pilot and its bootstrap interval is not the definitive population
+uncertainty.
 
 The `coarse` stage evaluates ideal separation and the configured sparse SDR
 grid. It already writes a complete preliminary surface. For each source
@@ -512,7 +648,10 @@ eight pair/HATS workers, bounded by the available CPUs and pending tasks. A
 positive value fixes the worker count explicitly. The terminal progress bar
 counts MBSTOI evaluations, while completion messages identify the checkpoint
 written by each worker. Each worker loads its own HRIR database, so a smaller
-explicit value may be preferable on a memory-limited machine.
+explicit value may be preferable on a memory-limited machine. Each process now
+reuses a bounded HRIR/render cache; the database need not be reopened for every
+task. BLAS/Numba thread defaults are restricted for newly spawned workers unless
+explicitly configured in the environment.
 
 Outputs are:
 
@@ -559,11 +698,27 @@ outputs/pilot_001/
   oracle_summary.json
 ```
 
-`spatial_scene_manifest.csv` is the deterministic factorial scene definition
-that real-separator evaluation must follow. The current materialized `scenes/`
-set is intentionally a small adaptor smoke test; a batched materializer is the
-remaining integration step before running real separators over the complete
-factorial manifest. Controlled oracle audio is evaluated in memory and is not duplicated on disk
+`spatial_scene_manifest.csv` is the legacy head-forward spatial diagnostic.
+**`factorial_scene_manifest.csv`** is the target-centred separator interchange
+grid over the configured system-test dyads/styles, source separations, mirrored
+sides and HATS/microphones. Create and materialize bounded batches:
+
+```bash
+python -m aar_benchmark factorial-manifest --config configs/pilot.yaml --run-dir outputs/<run>
+python -m aar_benchmark materialize-batch --config configs/pilot.yaml --run-dir outputs/<run> --offset 0 --size 16
+python -m aar_benchmark run-adapter --batch-dir outputs/<run>/batches/batch_000000_0016 \
+  --spec configs/<brian-adapter>.json --estimates-dir outputs/<estimates>/batch_000000_0016
+python -m aar_benchmark run-separator --config configs/pilot.yaml \
+  --run-dir outputs/<run>/batches/batch_000000_0016 --separator PROC-X \
+  --estimates-dir outputs/<estimates>/batch_000000_0016
+```
+
+Repeat offsets without overlaps, then `collect-batches --run-dir outputs/<run>
+--separator PROC-X`. Collection rejects missing or duplicate scenes. The
+initial `scenes/` directory remains an adaptor smoke test, never a complete
+factorial experiment. No upstream model/adaptor is invented by the parent.
+
+Controlled oracle audio is evaluated in memory and is not duplicated on disk
 for every delay/leakage cell. The clean rendered scenes are retained, while
 the complete condition grid is preserved in the metric tables.
 
@@ -611,6 +766,28 @@ constructed as `mixture - estimate_A`. The metadata contract is:
   "output_kind": "independent_binaural_source_estimates"
 }
 ```
+
+Factorial outputs additionally carry `mixture_sha256` (written by `run-adapter`).
+Optional `delay_measurement: {"status": "measured", "method": "..."}` and
+`runtime: {"rtf": 0.5, "scope": "steady_state_inference"}` must describe actual
+measurements. Missing measurements remain explicitly unknown/declaration-only.
+The adapter launcher measures process wall time including startup; this is not
+algorithmic latency or per-hop real-time performance.
+
+The adapter spec is a JSON command array, executed without a shell:
+
+```json
+{
+  "command": ["python", "/path/to/brian_adapter.py",
+              "--scene-dir", "{scene_dir}", "--output-dir", "{output_dir}"],
+  "scene_timeout_s": 600
+}
+```
+
+SI-SDR, target retention, leakage, unexplained projected energy and broadband
+ITD/ILD error are common diagnostics. Residual energy is not a causal
+decomposition of model-specific artifacts. ITD is whole-utterance GCC-PHAT
+within ±1 ms; ILD is broadband energy ratio. These are not localization tests.
 
 After one separator has produced all estimates, run its complete evaluation:
 

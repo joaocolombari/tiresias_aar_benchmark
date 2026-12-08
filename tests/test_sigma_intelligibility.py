@@ -258,9 +258,11 @@ def test_intelligibility_ranking_is_order_invariant_and_marks_equivalence() -> N
     pd.testing.assert_frame_equal(expected_pairs, shuffled_pairs)
     assert expected.loc[expected["sigma_deg"] == 15.0, "intelligibility_rank"].eq(1).all()
     assert expected.loc[expected["sigma_deg"] == 15.0, "practically_equivalent_to_best"].all()
-    assert not expected.loc[
+    # Constant paired loss .005 is inside +/- .01 even when marginal CIs
+    # do not overlap. Marginal overlap was the wrong equivalence criterion.
+    assert expected.loc[
         expected["sigma_deg"] == 30.0, "practically_equivalent_to_best"
-    ].any()
+    ].all()
     assert expected["positive_gain_fraction"].eq(1.0).all()
 
 

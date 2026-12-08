@@ -1,0 +1,123 @@
+# Local sigma-robustness study (estimate delay x leakage x sigma). Model prediction; not a paper-facing test campaign.
+experiment_id: jaes_local_sigma_robustness
+seed: 20261202
+paths:
+  ears_root: ../datasets/EARS
+  mmhr_sofa: ../datasets/MMHR-HRIR/KEMAR_s.sofa
+  output_root: ../outputs
+audio:
+  sample_rate_hz: 44100
+  segment_duration_s: 4
+  source_rms_dbfs: -26
+speech:
+  speakers: {train: 2, validation: 2, test: 2}
+  segments_per_speaker: 1
+  scenes: {train: 1, validation: 1, test: 1}
+spatial:
+  receiver_indices: [0, 1]
+  elevation_deg: 0
+  positive_azimuth_direction: left
+  geometries_deg: [[-30, 30]]
+attention:
+  head_yaw_mode: source_a
+  head_yaw_deg: 0
+  sigma_deg: 30
+  maximum_gain_db: 10
+spatial_envelope:
+  hrir_configurations:
+    # Receiver maps verified from SOFA ReceiverPosition (y>0 = left) and the
+    # hrir-preflight lateralization check (MMHR-HRIR v1.3.1, short files).
+    - hats: KEMAR
+      microphone: ears
+      sofa_path: ../datasets/MMHR-HRIR/KEMAR_s.sofa
+      receiver_indices: [0, 1]
+      comparison_groups: [cross_hats_intra]
+    - hats: HEAD
+      microphone: ears
+      sofa_path: ../datasets/MMHR-HRIR/Head_s.sofa
+      receiver_indices: [0, 1]
+      comparison_groups: [cross_hats_intra]
+    - hats: DADEC
+      microphone: ears
+      sofa_path: ../datasets/MMHR-HRIR/DADEC_s.sofa
+      receiver_indices: [0, 1]
+      comparison_groups: [cross_hats_intra]
+    - hats: HBK
+      microphone: ears
+      sofa_path: ../datasets/MMHR-HRIR/BKwHA_s.sofa
+      receiver_indices: [0, 1]
+      comparison_groups: [cross_hats_intra, hbk_microphone]
+    # BTE front microphone pair: most anterior of the three BTE positions
+    # (x = -13.6 mm; indices 4/5 and 6/7 lie at -21.2 and -28.5 mm).
+    - hats: HBK
+      microphone: bte_front
+      sofa_path: ../datasets/MMHR-HRIR/BKwHA_s.sofa
+      receiver_indices: [2, 3]
+      comparison_groups: [hbk_microphone]
+  scene_centers_deg: [0]
+  source_separations_deg: [30, 60, 120, 180]
+  source_azimuth_range_deg: [-180, 180]
+  sigma_values_deg: [4, 12, 24, 40, 48, 60, 72, 90]
+sigma_intelligibility:
+  enabled: true
+  speech_styles: [regular]
+  pairs_per_style: 1
+  head_angle_step_deg: 20
+  interferer_sides: [-1, 1]
+  candidate_mode: coarse_to_fine
+  coarse_sigma_step_deg: 8
+  refinement_radius_deg: 8
+  evaluation_duration_s: 2
+  mbstoi_grid_coarseness: 10
+  practical_equivalence_margin: 0.01
+  bootstrap_samples: 500
+  bootstrap_seed: 20261203
+  convergence_enabled: false
+  convergence_separation_deg: 60
+  convergence_pair_count: 1
+  workers: 2
+system_requirements:
+  enabled: true
+  speech_styles: [regular]
+  pairs_per_style: 1
+  pair_selection_mode: reuse_sigma_validation
+  evaluation_duration_s: 4
+  complete_cycles: true
+  source_separations_deg: [30, 60, 120, 180]
+  sigma_policy: analytical_circular
+  interferer_sides: [-1, 1]
+  control_delays_ms: [0, 40, 200]
+  angular_velocities_deg_s: [30, 120]
+  separator_sdr_candidate_mode: all
+  coarse_leakage_sdr_db: [.inf, 10, 0]
+  leakage_sdr_db: [.inf, 10, 0]
+  dynamic_hrir_step_deg: 2
+  bootstrap_samples: 500
+  workers: 2
+haspi_requirements:
+  enabled: false
+  audiogram_csv: ../src/aar_benchmark/resources/bisgaard_2010_audiograms.csv
+  profiles: [NH, N3]
+  presentation_level_db_spl: 65
+oracles:
+  delay_ms: [0, 20]
+  leakage_sdr_db: [.inf, 10, 0]
+sigma_robustness:
+  # Requested grid: estimate delay {0,5,10,20,40} ms x leakage {ideal,20,10} dB,
+  # sigma = multiplier x analytical circular optimum. Empirical best is a
+  # reference only, never an operational lookup table.
+  enabled: true
+  speech_styles: [regular]
+  pairs_per_style: 3
+  pair_selection_mode: reuse_sigma_validation
+  evaluation_duration_s: 4
+  source_separations_deg: [30, 60, 120, 180]
+  head_angle_step_deg: 20
+  interferer_sides: [-1, 1]
+  estimate_delays_ms: [0, 5, 10, 20, 40]
+  leakage_sdr_db: [.inf, 20, 10]
+  sigma_multipliers: [0.5, 0.75, 1.0, 1.25, 1.5, 2.0]
+  practical_margin: 0.01
+  bootstrap_samples: 2000
+  bootstrap_seed: 20261206
+  workers: 0

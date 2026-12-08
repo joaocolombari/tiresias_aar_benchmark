@@ -1,5 +1,138 @@
 # JAES Research Plan
 
+## Execution hierarchy and frozen decisions
+
+The extended submission deadline is **14 December 2026** (author-confirmed
+extension; the archived call retains the original date). The integration target
+is Friday, leaving three days for writing. The pilot is not a definitive result.
+
+The scientific narrative and execution dependencies are:
+
+1. **Controller envelope:** demonstrate selectivity versus directional-error
+   tolerance. This is a mechanistic result, not a listening experiment.
+2. **Analytical circular policy:** derive the angular-mean optimum. This is the
+   sole operational policy in oracles, control/leakage requirements and real
+   separator evaluation.
+3. **Predicted-intelligibility validation:** compare that low-complexity policy
+   against an empirical MBSTOI-best candidate separately for each HATS/microphone.
+   The empirical winner is a reference, never a condition-specific operational
+   lookup table. A favourable result validates a model prediction, not human
+   attention or clinical benefit.
+4. **Temporal requirements:** distinguish delayed orientation from delayed source
+   estimates. The former changes the gain controller; the latter adds delayed
+   reinforcement to the direct scene.
+5. **Leakage requirements:** isolate symmetric cross-talk with both delays zero.
+6. **Real separators:** Brian owns training and model-specific inference. The
+   parent materializes common batches, invokes an explicit adapter command and
+   evaluates independent binaural A/B estimates with the same analytical policy.
+
+HASPI is a complementary outcome for **control delay and leakage**, using the
+same relevant signal conditions. It is not a detached experiment and does not
+currently evaluate source-estimate delay. No fitting/compression is applied in
+the primary analysis, to avoid confounding source reinforcement with WDRC gain.
+
+“Attention model” means a **deterministic geometric proxy for orientation-driven
+control**, not a validated cognitive model.
+
+### Independent units, comparison families and precision
+
+- The independent sampling unit is the speaker dyad. Average styles and mirrored
+  sides within dyad; never count angles, HATS or audiograms as independent speech
+  observations.
+- Retain separate HATS/microphone rankings and paired differences. The
+  `cross_hats_intra` family includes intra-aural microphones only. The
+  `hbk_microphone` family compares HBK intra-aural and BTE within the same HATS.
+  HBK ears can enter both *views*, never twice as independent observations.
+- Use the upper 95% dyad-bootstrap confidence bound of paired MBSTOI loss for
+  noninferiority against a margin initially set to **0.01**. Two-sided practical
+  equivalence requires the whole paired interval inside ±0.01; marginal CI
+  overlap is not an equivalence test. Development comparisons against a winner
+  selected on those data are exploratory; confirmatory comparisons must freeze
+  alternatives on development data and evaluate held-out speakers.
+- Size the definitive test sample from development-only paired variance, seeking
+  a 95% interval half-width of **0.005** on prespecified primary contrasts.
+  `precision-plan` reports a Student-t planning approximation and corpus-cap
+  feasibility. It is not a power guarantee. Three pilot dyads give an unstable
+  variance estimate, so inspect sensitivity. Thirty dyads is a planning example,
+  not an automatically adequate N. Freeze N before examining test outcomes.
+- Validation and test need not have equal dyad counts. `freeze-manifests` records
+  disjoint training/validation/test speakers, relative input paths and content
+  hashes. Configure `speech.frozen_manifest` before definitive processing. Give
+  the identical manifest to Brian; do not create independent model-specific splits.
+
+### Complete trajectories and natural speech
+
+For separation Delta and speed v, the triangular trajectory period is
+`T = 2 Delta / v`. With `complete_cycles: true`, duration is the smallest
+integer number of periods at least `evaluation_duration_s`. Short cycles are
+repeated as motion, **not as repeated speech**. The current full grid requires
+up to 12 seconds of natural speech. Select sufficiently long recordings before
+processing. A shared natural master window fixes starting sample and level
+normalization across control conditions; each condition takes the required
+prefix. Report condition duration explicitly. Velocity comparisons remain
+conditional on these different observation durations.
+
+### Reproducibility and bounded validation
+
+- Preserve old runs. New fingerprints intentionally reject legacy preparation
+  without provenance; use a new run-id rather than relabelling earlier outputs.
+- Cell-level, content-addressed metric checkpoints preserve completed work even
+  if a pair task is interrupted. Task tables use atomic replacement. Relevant
+  signal inputs, file contents, implementation and metric versions participate
+  in invalidation; worker counts do not.
+- `validate-local --config configs/validation.yaml --output outputs/local_validation_v2`
+  audits real metrics and reduced versus dense grids with a one-hour budget.
+  `configs/validation_overnight.yaml` prespecifies a larger audit with four
+  within-dyad styles, six sentinel separations and a 5-degree head grid; passing
+  `--dense-sigma-step 2` makes the reference grid exhaustive in sigma.
+  Passing applies only to that explicit grid/corpus/HATS. A larger audit needs
+  its own frozen configuration and budget, not a claim inferred from the small
+  audit.
+- Only one speaker dyad is available locally with complete cycles and all four
+  long-enough styles, because six speakers must also supply two training and two
+  test speakers. The overnight audit therefore measures grid regret, not
+  population precision; its bootstrap is descriptive.
+- A failed convergence audit is a gate, not a warning to ignore. Keep dense
+  evaluation or revise the development search; never silently adopt a failed
+  approximation.
+- **Local audit result (2026-12-07).** `configs/validation.yaml` (SHA-256
+  `1db23d10…27ea90`) passed on the single available KEMAR intra-aural
+  configuration: MBSTOI identity 1.0, HASPI identity 0.99999, zero-delay
+  control loss 0.0, and reduced-versus-dense regret 0.0/2.6e-6/0.0/0.0 for 20,
+  60, 130 and 180 degrees. The dense audit used a 10-degree head grid and one
+  dyad in one style, so this result does **not** generalize to other HATS,
+  styles, durations or the full coarse-to-fine search. It only shows that the
+  prespecified local reduction did not alter the selected sigma there.
+- The written summary is produced after all stages, and numpy scalar types are
+  canonicalized before JSON serialization; the first audit attempt completed
+  the metrics but failed while writing `validation_summary.json`. A regression
+  test now covers that path. Cached metric cells made the corrected rerun take
+  33 s instead of roughly eight minutes.
+- A probe with a 30-degree dense head grid failed the score-difference gate
+  (0.0098 at 60 degrees) even though its regret was zero. That probe was
+  coarser than the 20-degree reduced grid, so the difference measured angular
+  quadrature, not the sigma reduction. `validate-local` now rejects a dense
+  step coarser than the reduced step and includes the reduced winner in the
+  dense reference. The failed probe output is retained as evidence; it is not
+  an adopted configuration.
+- Full-campaign normal-hearing and hearing-loss results remain model predictions.
+  Do not infer clinical benefit or perceptual equivalence from them.
+
+### Optional fitting investigation (not on the critical path)
+
+Inspected `joaocolombari/tiresias-eval` at
+`309a644599c4455050583ec56da9f8092b1243a9`, particularly
+`experiments/prescriptions/README.md`. Reusable pieces include Bisgaard listeners,
+CAMFIT gain tables and the CEC1 openMHA chain with ADM bypassed
+(`one_mic_reference`). However, its calibration is **100 dB SPL per 0 dBFS at
+input and 120 dB SPL at output**, whereas this benchmark maps clean-target RMS
+to scene presentation SPL. Copying tables alone would be incorrect.
+Integration additionally needs the openMHA executable, four-channel duplication
+for that chain, level conversion, filter-bank/attack/release checks, and
+latency treatment. No compression code or generated prescriptions were copied.
+If implemented later, use a separately calibrated supplementary condition, not
+an implicit modification of the primary HASPI analysis.
+
 ## Purpose
 
 This branch extends the SOBRAC study into a computational evaluation of
@@ -197,8 +330,8 @@ same fixed speaker dyads are repeated across all configured speech-production
 styles. Styles are averaged within dyad before inference, producing one score
 per independent dyad, sigma, separation and HATS. A deterministic bootstrap
 over dyads gives a 95% confidence interval. A sigma is
-practically equivalent to the winner when its mean differs by at most 0.01 and
-their confidence intervals overlap. The policy is selected on validation data
+ noninferior to the winner when the upper confidence bound of paired dyad loss
+ is at most 0.01. The analytical operational policy is checked on validation data
 and later reported on held-out speakers, HATS, microphone configurations and
 real separators. Control/source-estimate delay remains excluded from
 Experiment I so geometric width and temporal alignment are not conflated.
@@ -277,12 +410,15 @@ and sigma follows the frozen circular analytical policy. MBSTOI loss relative to
 separation quantifies distance from the oracle, while MBSTOI gain over the
 unprocessed scene establishes whether enhancement remains useful.
 
-This surface uses the same number of fixed speaker dyads as the sigma-policy
-experiment. Each dyad is evaluated in all seven EARS production styles, which
+This surface uses a separately configured, precision-planned number of fixed
+speaker dyads. Each dyad is evaluated in the configured EARS production styles, which
 are treated as repeated conditions and averaged within dyad before bootstrap.
-The local pilot reuses the three sigma-validation dyads because its reduced EARS
+The local pilot reuses the sigma-validation dyads because its reduced EARS
 subset has no second speaker-disjoint sample spanning every style. The full
-campaign uses `speaker_disjoint` selection. A coarse pass evaluates ideal
+campaign uses `speaker_disjoint` selection. With complete cycles, that reduced
+subset must also supply at least 12 s per requested style; the currently
+downloaded subset does not, so local validation uses one dyad in one style and
+does not exercise the multi-style pilot. A coarse pass evaluates ideal
 separation and a sparse finite-SDR grid. Independently for each source
 separation, the resumable fine pass identifies the adjacent coarse points with
 the largest mean MBSTOI-loss slope and evaluates only the configured SDR values
@@ -291,8 +427,13 @@ preserve identical geometry, signals and HATS conditions.
 
 The reduced pipeline uses six speakers forming three fixed dyads, each repeated
 across seven styles. It is therefore a three-unit implementation pilot rather
-than a 21-pair inferential sample. Paper-facing uncertainty and separator
-conclusions use the larger speaker-disjoint campaign.
+than a 21-pair inferential sample. Since complete control cycles require at
+least 12 s of natural speech in every selected style, the *currently downloaded*
+six-speaker subset cannot satisfy that selection: only two speakers have >=12 s
+of `fast` material. The pilot therefore needs the full corpus (or a versioned
+reduced-style configuration reported as such); locally only
+`configs/validation.yaml` (one dyad, one style) is executable. Paper-facing
+uncertainty and separator conclusions use the larger speaker-disjoint campaign.
 
 Interferer sides and speech styles are averaged within fixed speaker dyad before
 deterministic dyad-level bootstrap. HATS and microphone
@@ -322,6 +463,50 @@ discarding delayed target energy solely because of waveform misalignment.
 The main presentation consists of three control-delay heatmaps, one per
 angular velocity, and a separator-SDR figure combining a
 separation-by-SDR loss heatmap with benefit-over-unprocessed curves.
+
+## Analytical-Sigma Robustness, Reinforcement Scale And Benefit Decomposition
+
+`sigma-robustness` crosses source-estimate delay `tau` with symmetric leakage
+`L` and evaluates `sigma = m * sigma_analytical` over the target-nearest head
+interval (MBSTOI integrated over angle, sides and styles averaged within dyad).
+It answers whether the analytical optimum degrades under joint impairments and
+whether another width predicts higher MBSTOI inside a cell. The empirical best
+multiplier is a reference, never a lookup table. Local configurations:
+`configs/sigma_robustness_local.yaml` (tau {0,5,10,20,40} ms x L {ideal,20,10}
+dB x m {0.5..2}, five HATS/microphone configurations) and
+`configs/reinforcement_scale_local.yaml` (analytical width only).
+
+The output generalizes to `y = x + lambda * sum (g_i - 1) xhat_i[n - tau]`.
+`lambda = 1` is the frozen protocol, `lambda = 0` is `UNPROC` and `.inf`
+removes the direct path (`*_ONLY`). `lambda > 1` exceeds the +10 dB target-gain
+ceiling; because MBSTOI is level invariant it is equivalent to attenuating the
+direct path by `1/lambda` (occlusion), which changes the open-listening
+contract. It is a sensitivity analysis unless João decides otherwise.
+
+At the analytical width and for every `lambda`, the surface reports
+`B = Q(cell) - Q(UNPROC)`, `L_delay = Q(ORACLE0) - Q(tau, ideal)` and
+`L_res = Q(tau, ideal) - Q(cell)`, so `Q(ORACLE0) - Q(UNPROC) = B + L_delay +
+L_res` by construction (arithmetic consistency, not independent causes), plus
+the number of dyads with `B > 0`. For a real separator, its measured delay
+selects the `ORACLE_D` row and `L_res` becomes the separator residual.
+
+MBSTOI reference alignment is configurable: `q0` (reference on the direct
+clock; primary, comparable with SOBRAC and the rest of the benchmark), `qd`
+(reference shifted by the known `tau`, one lag for both ears, audio unchanged)
+and `qstar = max(Q0 on the common support [tau, N), QD)`. The lag set {0, tau}
+is fixed before scoring and applied identically to `UNPROC`, oracles and real
+separators. Under `qd`/`qstar`, `Q(UNPROC)` depends on `tau`. Adding `qd` or
+`qstar` costs two extra MBSTOI calls per nonzero-delay condition.
+
+**Local result (2026-12-08, model prediction, 3 dyads, `regular`).** At
+`tau = 0` the analytical width was the discrete MBSTOI winner in 60/60 cells
+(KEMAR, HEAD, DADEC, HBK ears, HBK front BTE x 30/60/120/180 deg x ideal/20/10
+dB leakage); refined vertex 0.96-1.10 x sigma_analytical; B = +0.075 to +0.099
+with ideal separation, positive in every dyad. Leakage costs L_res ~0.005 (20
+dB) and ~0.019 (10 dB). Any estimate delay >= 5 ms makes B <= 0 under Q0 at
+lambda = 1 (L_delay 5-20x L_res). Under Q*, lambda >= 2 keeps B > 0 up to 40 ms
+(KEMAR), so the delay conclusion depends on the alignment convention. Details:
+`outputs/jaes_overnight_report/ANALYSIS.md` (not versioned).
 
 ## Metrics
 
@@ -386,27 +571,57 @@ in a separate figure because they isolate a different system path.
 - [ ] Report the mismatch between the EARS speaker and the external directivity
   pattern as a limitation; do not present the pattern as speaker specific.
 
+### Focus switching (A to B)
+
+- [ ] Evaluate transitions of intended source (head turn from A to B) as a
+  separate robustness condition: time to reinforce the new target, transient
+  reinforcement of the previous target, and its dependence on sigma, angular
+  velocity and control/estimate delay. Kept outside the primary
+  target-centered sigma, delay and leakage experiments.
+
+## Literature Review TODO
+
+- [ ] Gaze- and head-steered hearing aids and beamformers: Kidd and
+  colleagues (visually guided beamforming), Best and colleagues (benefit and
+  limitations of gaze/head-steered directionality in dynamic conversations),
+  Favre-Félix and colleagues (eye-gaze steering, EOG-based control),
+  Hendrikse and colleagues (head and gaze behaviour in virtual audiovisual
+  scenes and its effect on hearing-aid algorithms). Extract steering latency,
+  angular selectivity, behavioural orientation error and reported benefit to
+  position the Gaussian controller and its sigma policy.
+- [ ] Auditory attention decoding (AAD) for gain control: Geirnaert and
+  colleagues (EEG-based AAD reviews, decision-time versus accuracy trade-off,
+  gain-control models of switching). Contrast decision latency with the
+  orientation-control delays tested here and cite AAD as an alternative or
+  complementary source of the attention signal.
+- [ ] Verify every citation against the original publication (authors, year,
+  venue, DOI) before it enters the manuscript; do not cite from memory.
+
 ## Definitive-Campaign TODO
 
 ### Multi-HATS and microphone configurations
 
-- [ ] Inspect `KEMAR_s.sofa`, `Head_s.sofa`, `DADEC_s.sofa` and
-  `BKwHA_s.sofa`, recording `Data.IR` dimensions, receiver metadata, sampling
-  rate, source-position convention and available azimuths.
-- [ ] Freeze and document the left/right receiver map for KEMAR, HEAD acoustics
-  and DADEC ear channels.
-- [ ] Identify the B&K ear-channel pair and every valid left/right BTE pair from
-  SOFA metadata or the MMHR-HRIR documentation. Receiver indices must not be
-  inferred from array order alone.
-- [ ] Add a definitive cross-HATS configuration using intra-aural channels for
-  KEMAR, HEAD acoustics, DADEC and B&K. Analyze B&K ears versus a representative
-  B&K BTE pair separately so microphone placement is changed while the HATS is
-  held fixed.
-- [ ] Add a preflight report that confirms receiver count, selected indices,
-  sample rate, nearest requested source directions and left/right orientation
-  before expensive processing starts.
-- [ ] Run a short polarity and lateralization sanity check for every receiver
-  pair before launching the full campaign.
+- [x] Inspect `KEMAR_s.sofa`, `Head_s.sofa`, `DADEC_s.sofa` and
+  `BKwHA_s.sofa` (MMHR-HRIR v1.3.1, Zenodo 3767044, MD5 verified). All are
+  `SimpleFreeFieldHRIR`, 44.1 kHz, 12722 measurements x 294 taps, 2-degree
+  horizontal grid, positive azimuth to the left. KEMAR/HEAD/DADEC have two
+  receivers; B&K has eight.
+- [x] Freeze the left/right receiver map: index 0 is left (`y > 0`) and index 1
+  right for KEMAR, HEAD acoustics, DADEC and the B&K ears.
+- [x] B&K BTE pairs from `ReceiverPosition`: (2,3), (4,5), (6,7) at
+  x = -13.6, -21.2 and -28.5 mm (front, middle and rear BTE microphones;
+  front/middle/rear is inferred from the x coordinate, not a metadata label).
+  The front pair (2,3) is the representative BTE configuration.
+- [x] Cross-HATS intra-aural configuration and `hbk_microphone` group
+  (HBK ears versus HBK `bte_front`) are in `configs/sigma_robustness_local.yaml`.
+  The KEMAR pilot is intentionally unchanged.
+- [x] Preflight report: `python -m aar_benchmark hrir-preflight --config <yaml>`
+  checks receiver count, indices, nearest requested directions, comparison
+  groups and lateralization; `campaign` runs it as a gate and writes
+  `hrir_preflight.json`.
+- [x] Lateralization sanity check (SOFA +/-90 deg: level and lag at the left
+  receiver) passed for all four HATS ears and all three B&K BTE pairs
+  (ILD 9.8-21.6 dB; ITD sign correct).
 - [ ] Run the frozen sigma policy, control-delay analysis and nominal-leakage
   analysis for every configured HATS/microphone condition. Report conditions
   separately; HATS and microphone configurations are not statistical
@@ -459,18 +674,18 @@ in a separate figure because they isolate a different system path.
   produce identical manifests from the same seed and corpus version.
 - [x] Select fixed speaker dyads once and repeat every dyad in each configured
   EARS production style. The reduced pipeline uses three dyads; the definitive
-  configuration should increase this to approximately 30 dyads.
+   configuration count is set by development-only precision planning.
 - [x] Treat speaker dyad as the independent sampling unit. Average repeated
   styles within dyad before inference and use dyad-level bootstrap; do not
   count the seven style observations as independent speech pairs.
 - [ ] Freeze separate validation and test speaker manifests. The definitive
   test dyads must exclude every speaker used to validate the sigma policy or
   choose implementation thresholds.
-- [ ] Increase the definitive configuration to approximately 30
-  speaker-disjoint target/interferer dyads.
+- [ ] Freeze the definitive number of speaker-disjoint target/interferer dyads
+  from the development precision plan and corpus feasibility, not a fixed 30.
 - [ ] Create a versioned definitive YAML configuration with the full EARS root,
   all verified MMHR-HRIR HATS/microphone configurations, the frozen sigma
-  policy, approximately 30 test dyads, and the prespecified HASPI subgrid.
+   policy, the precision-planned test dyads, and the prespecified HASPI subgrid.
 - [ ] Use a new run identifier such as `jaes_definitive_001`. Preserve
   `jaes_pilot_001` as implementation evidence and never merge pilot and
   definitive metric tables.
@@ -490,6 +705,10 @@ in a separate figure because they isolate a different system path.
 - HATS and source geometries used for training versus held-out evaluation.
 - Final source-position and angular-separation grid.
 - Validation rule used to derive the adaptive sigma policy.
+- MBSTOI reference-alignment convention for the paper (proposed: Q0 primary,
+  Q* as sensitivity).
+- Whether the reinforcement scale lambda is a paper parameter or only a
+  sensitivity analysis (lambda > 1 exceeds the +10 dB ceiling).
 - Final Bisgaard audiograms and presentation level for HASPI.
 - Whether speech-language-hearing collaborators can take a bounded scientific
   responsibility that reduces rather than increases the core team's workload.

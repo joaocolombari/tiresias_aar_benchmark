@@ -28,7 +28,10 @@ from .models import BenchmarkConfig, SceneRecord
 from .oracles import oracle_estimates, reinforce_scene
 from .spatial import HrirDatabase, render_binaural, wrap_degrees
 from .sigma_experiment import run_sigma_experiment
+from .sigma_experiment import analytical_optimal_sigma_deg
 from .sigma_intelligibility import _ProgressBar, run_sigma_intelligibility
+from .provenance import (atomic_csv, atomic_text, configure_cache, fingerprint,
+                         preparation_payload, require_compatible_run, implementation, file_digest)
 
 
 LOGGER = logging.getLogger("aar_benchmark")
@@ -51,8 +54,7 @@ def _json_ready(value: Any) -> Any:
 
 
 def write_json(path: Path, payload: dict[str, Any]) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(_json_ready(payload), indent=2, sort_keys=True), encoding="utf-8")
+    atomic_text(path, json.dumps(_json_ready(payload), indent=2, sort_keys=True))
 
 
 def read_audio(path: Path, expected_rate: int) -> np.ndarray:
@@ -105,6 +107,30 @@ def doctor(config: BenchmarkConfig) -> dict[str, Any]:
                 "benchmark_rate_hz": hrir.output_rate,
             }
         )
+        report["hrir_configurations"] = []
+        from .spatial import load_hrir
+        for entry in config.spatial_envelope.hrir_configurations:
+            database = load_hrir(entry.sofa_path, entry.receiver_indices, config.audio.sample_rate_hz)
+            report["hrir_configurations"].append({
+                "label": entry.label, "sha256": file_digest(entry.sofa_path),
+                "receiver_indices": entry.receiver_indices,
+                "comparison_groups": entry.comparison_groups,
+                "receiver_map_status": "configured; requires documented anatomical verification",
+                "measurement_count": database.measurement_count,
+                "directions": [{"requested": angle,
+                    "selected": database.select(angle, config.spatial.elevation_deg).selected_azimuth_deg}
+                    for angle in (-90, 0, 90, 180)],
+            })
+        if config.sigma_intelligibility.enabled or config.system_requirements.enabled:
+            from .haspi_requirements import _system_pairs
+            from .sigma_intelligibility import select_ears_style_pairs
+            try:
+                validation = select_ears_style_pairs(config)
+                pairs = _system_pairs(config) if config.system_requirements.enabled else validation
+                report["validation_dyads"] = len({p.pair_id for p in validation})
+                report["system_dyads"] = len({p.pair_id for p in pairs})
+            except ValueError as error:
+                errors.append(str(error))
     return report
 
 
@@ -125,9 +151,9 @@ def _scene_angles(config: BenchmarkConfig, scene: SceneRecord) -> tuple[float, f
 
 def _scene_gains(config: BenchmarkConfig, scene_meta: dict[str, Any]) -> tuple[float, float, dict[str, Any]]:
     head_yaw_deg = float(scene_meta["head_yaw_deg"])
-    sigma_deg = float(
-        scene_meta.get("attention_sigma_deg", config.attention.sigma_deg)
-    )
+    separation = abs(float(wrap_degrees(
+        scene_meta["source_b_azimuth_deg"] - scene_meta["source_a_azimuth_deg"])))
+    sigma_deg = analytical_optimal_sigma_deg(separation)
     a = gaussian_attention_gain(
         scene_meta["source_a_azimuth_deg"],
         head_yaw_deg,
@@ -144,6 +170,7 @@ def _scene_gains(config: BenchmarkConfig, scene_meta: dict[str, Any]) -> tuple[f
         "head_yaw_mode": config.attention.head_yaw_mode,
         "head_yaw_deg": head_yaw_deg,
         "sigma_deg": sigma_deg,
+        "sigma_policy": "analytical_circular",
         "maximum_gain_db": config.attention.maximum_gain_db,
         "source_a_attention": a[0],
         "source_a_gain_db": a[1],
@@ -210,6 +237,7 @@ def _prepare_scene(
 
 
 def _evaluate_oracles(config: BenchmarkConfig, run_dir: Path, scene_meta: list[dict[str, Any]]) -> None:
+    configure_cache(run_dir)
     separator_rows: list[dict[str, Any]] = []
     system_rows: list[dict[str, Any]] = []
     progress = _ProgressBar(
@@ -227,6 +255,21 @@ def _evaluate_oracles(config: BenchmarkConfig, run_dir: Path, scene_meta: list[d
                 len(config.oracle_conditions),
             )
             scene_dir = run_dir / "scenes" / scene_id
+            token = fingerprint({
+                "metadata": metadata, "conditions": config.oracle_conditions,
+                "gain": config.attention.maximum_gain_db, "audio": config.audio,
+                "coarseness": config.sigma_intelligibility.mbstoi_grid_coarseness,
+                "source_a": scene_dir / "source_A.wav", "source_b": scene_dir / "source_B.wav",
+                "implementation": implementation("pipeline", "metrics", "oracles", "sigma_experiment"),
+            })
+            checkpoint = run_dir / "checkpoints" / "oracles" / f"{scene_id}__{token}.json"
+            if checkpoint.is_file():
+                saved = json.loads(checkpoint.read_text())
+                separator_rows.extend(saved["separator"])
+                system_rows.extend(saved["system"])
+                progress.update(len(config.oracle_conditions) + 1)
+                continue
+            separator_start, system_start = len(separator_rows), len(system_rows)
             source_a = read_audio(scene_dir / "source_A.wav", config.audio.sample_rate_hz)
             source_b = read_audio(scene_dir / "source_B.wav", config.audio.sample_rate_hz)
             direct = source_a + source_b
@@ -312,6 +355,8 @@ def _evaluate_oracles(config: BenchmarkConfig, run_dir: Path, scene_meta: list[d
                     }
                 )
                 progress.update(1)
+            atomic_text(checkpoint, json.dumps({
+                "separator": separator_rows[separator_start:], "system": system_rows[system_start:]}))
     finally:
         progress.close()
     metrics_dir = run_dir / "metrics"
@@ -335,6 +380,7 @@ def prepare_run(
             raise FileExistsError(f"run directory already exists: {run_dir}")
         shutil.rmtree(run_dir)
     run_dir.mkdir(parents=True)
+    configure_cache(run_dir)
 
     speech = select_speech(config)
     scenes = make_scene_plan(config, speech)
@@ -380,6 +426,10 @@ def prepare_run(
             "signal_model": "direct + (gain_A - 1) * estimate_A + (gain_B - 1) * estimate_B",
         },
     )
+    atomic_text(run_dir / "preparation_fingerprint.json", json.dumps({
+        "fingerprint": fingerprint(preparation_payload(config)),
+        "inputs": {str(item.path): file_digest(item.path) for item in speech},
+    }, indent=2))
     if evaluate_oracles:
         _evaluate_oracles(config, run_dir, scene_meta)
     LOGGER.info("prepared %d scenes in %s", len(scenes), run_dir)
@@ -395,31 +445,12 @@ def reevaluate_oracles(config: BenchmarkConfig, run_dir: Path) -> tuple[Path, Pa
     scene_meta = [
         json.loads(path.read_text(encoding="utf-8")) for path in scene_paths
     ]
-    ranking_path = run_dir / "metrics" / "sigma_intelligibility_ranking.csv"
-    if ranking_path.is_file():
-        ranking = pd.read_csv(ranking_path)
-        winners = ranking.loc[ranking["intelligibility_rank"] == 1]
-        for path, metadata in zip(scene_paths, scene_meta, strict=True):
-            separation = abs(
-                float(metadata["source_b_azimuth_deg"])
-                - float(metadata["source_a_azimuth_deg"])
-            )
-            match = winners.loc[
-                np.isclose(winners["source_separation_deg"], separation)
-            ]
-            if match.empty:
-                raise ValueError(
-                    f"no selected sigma for scene separation {separation:g} degrees"
-                )
-            metadata["attention_sigma_deg"] = float(match.iloc[0]["sigma_deg"])
-            _, _, attention = _scene_gains(config, metadata)
-            metadata["attention"] = attention
-            write_json(path, metadata)
-    else:
-        LOGGER.warning(
-            "sigma-intelligibility ranking is absent; oracle evaluation uses configured sigma %.3f",
-            config.attention.sigma_deg,
-        )
+    require_compatible_run(config, run_dir)
+    for path, metadata in zip(scene_paths, scene_meta, strict=True):
+        _, _, attention = _scene_gains(config, metadata)
+        metadata["attention_sigma_deg"] = attention["sigma_deg"]
+        metadata["attention"] = attention
+        write_json(path, metadata)
     _evaluate_oracles(config, run_dir, scene_meta)
     build_oracle_report(run_dir)
     return (
@@ -450,6 +481,8 @@ def evaluate_separator(
     estimates_root: Path,
     overwrite: bool = False,
 ) -> Path:
+    configure_cache(run_dir)
+    require_compatible_run(config, run_dir)
     separator_name = separator_name.strip()
     if not separator_name or any(char in separator_name for char in "/\\"):
         raise ValueError("separator name must be a simple non-empty name")
@@ -484,6 +517,10 @@ def evaluate_separator(
         delay_samples = int(result.get("delay_samples", 0))
         if delay_samples < 0:
             raise ValueError(f"negative delay in {result_path}")
+        if result.get("mixture_sha256") is not None and result["mixture_sha256"] != file_digest(scene_dir / "mixture.wav"):
+            raise ValueError(f"Separator input checksum differs for {scene_dir.name}")
+        if (run_dir / "batch_manifest.json").is_file() and result.get("mixture_sha256") is None:
+            raise ValueError("Factorial estimates must record mixture_sha256; use run-adapter or add it in Brian's adaptor.")
 
         source_a = read_audio(scene_dir / "source_A.wav", config.audio.sample_rate_hz)
         source_b = read_audio(scene_dir / "source_B.wav", config.audio.sample_rate_hz)
@@ -511,12 +548,18 @@ def evaluate_separator(
                 "delay_ms": 1000.0 * delay_samples / config.audio.sample_rate_hz,
                 "model_revision": result.get("model_revision", "unknown"),
                 "output_kind": result["output_kind"],
+                **{key: metadata[key] for key in ("pair_id", "speech_style", "hrir_configuration",
+                    "hats", "microphone", "source_separation_deg", "interferer_side") if key in metadata},
+                "delay_measurement_status": result.get("delay_measurement", {}).get("status", "declared_only"),
+                "inference_rtf": result.get("runtime", {}).get("rtf", float("nan")),
+                "runtime_measurement_scope": result.get("runtime", {}).get("scope", "not_measured"),
                 **attention,
                 **separator_metrics(
                     aligned_a[:valid_length],
                     aligned_b[:valid_length],
                     source_a[:valid_length],
                     source_b[:valid_length],
+                    config.audio.sample_rate_hz,
                 ),
                 **system_metrics(output, oracle_output, source_a, source_b),
                 **binaural_intelligibility_metrics(
@@ -702,6 +745,16 @@ def build_report(run_dir: Path) -> Path:
             "delta_tir_vs_oracle_db",
             "gain_error_a_db",
             "gain_error_b_db",
+            "output_mbstoi",
+            "oracle_mbstoi",
+            "mbstoi_loss_vs_oracle",
+            "separator_a_ild_error_db",
+            "separator_b_ild_error_db",
+            "separator_a_itd_error_us",
+            "separator_b_itd_error_us",
+            "separator_a_unexplained_energy_fraction",
+            "separator_b_unexplained_energy_fraction",
+            "inference_rtf",
         ]
         available = [column for column in comparison_metrics if column in combined.columns]
         comparison = _aggregate_metrics(

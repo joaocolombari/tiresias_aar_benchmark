@@ -7,6 +7,7 @@ import math
 import multiprocessing
 import os
 import threading
+from dataclasses import replace
 from concurrent.futures import ProcessPoolExecutor, as_completed
 from pathlib import Path
 from typing import Any, Callable
@@ -20,6 +21,9 @@ from .models import BenchmarkConfig, HrirConfiguration
 from .sigma_experiment import analytical_optimal_sigma_deg
 from .sigma_intelligibility import _ProgressBar, StylePair, select_ears_style_pairs
 from .spatial import HrirDatabase, render_binaural, unique_mirrored_sides, wrap_degrees
+from .spatial import load_hrir
+from .provenance import atomic_csv, atomic_text, configure_cache, fingerprint, scientific_payload
+from .statistics import write_comparison_groups
 
 
 EPS = 1e-12
@@ -30,9 +34,32 @@ ProgressFunction = Callable[[int], None]
 
 
 def _policy_sigma_deg(config: BenchmarkConfig, separation_deg: float) -> float:
-    if config.system_requirements.sigma_policy == "analytical_circular":
-        return analytical_optimal_sigma_deg(separation_deg)
-    return config.system_requirements.sigma_to_separation_ratio * separation_deg
+    return analytical_optimal_sigma_deg(separation_deg)
+
+
+def control_duration_s(config: BenchmarkConfig, separation: float, velocity: float) -> float:
+    minimum = config.system_requirements.evaluation_duration_s
+    if not config.system_requirements.complete_cycles:
+        return minimum
+    period = 2.0 * separation / velocity
+    return max(1, math.ceil(minimum / period - 1e-12)) * period
+
+
+def control_speech(config: BenchmarkConfig, pair: StylePair, separation: float,
+                   velocity: float) -> tuple[np.ndarray, np.ndarray]:
+    duration = control_duration_s(config, separation, velocity)
+    if config.system_requirements.complete_cycles:
+        # A common natural master window keeps normalization and starting sample
+        # fixed across velocities, sides, delays and MBSTOI/HASPI.
+        master = max(control_duration_s(config, d, v)
+                     for d in config.system_requirements.source_separations_deg
+                     for v in config.system_requirements.angular_velocities_deg_s)
+        count = round(duration * config.audio.sample_rate_hz)
+        return (load_speech_segment(pair.target, config, master)[:count],
+                load_speech_segment(pair.interferer, config, master)[:count])
+    count = round(duration * config.audio.sample_rate_hz)
+    return (load_speech_segment(pair.target, config)[:count],
+            load_speech_segment(pair.interferer, config)[:count])
 
 
 def triangle_head_trajectory(
@@ -179,7 +206,7 @@ def evaluate_control_pair(
     sample_count = min(len(mono_target), len(mono_interferer))
     mono_target = mono_target[:sample_count]
     mono_interferer = mono_interferer[:sample_count]
-    hrir = HrirDatabase(
+    hrir = load_hrir(
         hrir_configuration.sofa_path,
         hrir_configuration.receiver_indices,
         config.audio.sample_rate_hz,
@@ -205,6 +232,8 @@ def evaluate_control_pair(
             target_azimuth = 0.0
             interferer_azimuth = float(interferer_side * separation_deg)
             for velocity in settings.angular_velocities_deg_s:
+                mono_target, mono_interferer = control_speech(config, pair, separation_deg, velocity)
+                sample_count = min(len(mono_target), len(mono_interferer))
                 yaw = triangle_head_trajectory(
                     sample_count,
                     config.audio.sample_rate_hz,
@@ -290,6 +319,8 @@ def evaluate_control_pair(
                             "interferer_side": interferer_side,
                             "angular_velocity_deg_s": velocity,
                             "control_delay_ms": delay_ms,
+                            "duration_s": sample_count / config.audio.sample_rate_hz,
+                            "complete_cycles": settings.complete_cycles,
                             "ideal_mbstoi": ideal_mbstoi,
                             "output_mbstoi": output_mbstoi,
                             "mbstoi_loss_vs_ideal_control": ideal_mbstoi - output_mbstoi,
@@ -316,7 +347,7 @@ def evaluate_leakage_pair(
     sample_count = min(len(mono_target), len(mono_interferer))
     mono_target = mono_target[:sample_count]
     mono_interferer = mono_interferer[:sample_count]
-    hrir = HrirDatabase(
+    hrir = load_hrir(
         hrir_configuration.sofa_path,
         hrir_configuration.receiver_indices,
         config.audio.sample_rate_hz,
@@ -537,31 +568,9 @@ def _checkpoint_token(
     config: BenchmarkConfig,
     pair: StylePair,
     hrir: HrirConfiguration,
+    kind: str = "control",
 ) -> str:
-    requirements = config.system_requirements
-    scientific_settings = {
-        "speech_styles": requirements.speech_styles,
-        "pairs_per_style": requirements.pairs_per_style,
-        "evaluation_duration_s": requirements.evaluation_duration_s,
-        "source_separations_deg": requirements.source_separations_deg,
-        "sigma_policy": requirements.sigma_policy,
-        "sigma_to_separation_ratio": requirements.sigma_to_separation_ratio,
-        "interferer_sides": requirements.interferer_sides,
-        "control_delays_ms": requirements.control_delays_ms,
-        "angular_velocities_deg_s": requirements.angular_velocities_deg_s,
-        "separator_sdr_candidate_mode": requirements.separator_sdr_candidate_mode,
-        "coarse_leakage_sdr_db": requirements.coarse_leakage_sdr_db,
-        "leakage_sdr_db": requirements.leakage_sdr_db,
-        "dynamic_hrir_step_deg": requirements.dynamic_hrir_step_deg,
-    }
-    digest = hashlib.sha256(
-        (
-            f"v{CHECKPOINT_SCHEMA_VERSION}:{pair.pair_id}:{pair.target.path}:"
-            f"{pair.interferer.path}:{hrir.label}:{hrir.sofa_path}:"
-            f"{scientific_settings!r}:{config.attention.maximum_gain_db}:"
-            f"{config.audio.sample_rate_hz}:{config.spatial.positive_azimuth_direction}"
-        ).encode()
-    ).hexdigest()[:12]
+    digest = fingerprint(scientific_payload(config, pair, hrir, kind))[:16]
     return f"{pair.pair_id}__{hrir.label.replace(':', '_')}__{digest}"
 
 
@@ -716,6 +725,15 @@ def run_system_requirements(
 ) -> tuple[Path, ...]:
     if not config.system_requirements.enabled:
         raise ValueError("system_requirements.enabled is false")
+    configure_cache(run_dir)
+    # HASPI's prespecified values are mandatory, independent of the adaptive
+    # MBSTOI interval. Add them to coarse before any expensive evaluation.
+    if config.haspi_requirements.enabled:
+        required = set(config.haspi_requirements.separator_sdr_db)
+        config = replace(config, system_requirements=replace(
+            config.system_requirements,
+            coarse_leakage_sdr_db=tuple(sorted(
+                set(config.system_requirements.coarse_leakage_sdr_db) | required, reverse=True))))
     if stage not in {"coarse", "fine", "all"}:
         raise ValueError("system-requirements stage must be coarse, fine or all")
     if stage == "all" and config.system_requirements.separator_sdr_candidate_mode == "coarse_to_fine":
@@ -801,7 +819,7 @@ def run_system_requirements(
     completed = 0
     for hrir_configuration in config.spatial_envelope.hrir_configurations:
         for pair in pairs:
-            token = _checkpoint_token(config, pair, hrir_configuration)
+            token = _checkpoint_token(config, pair, hrir_configuration, "control")
             control_path = checkpoint_dir / f"control__{token}.csv"
             if control_path.is_file():
                 control_parts.append(pd.read_csv(control_path))
@@ -809,6 +827,7 @@ def run_system_requirements(
             else:
                 pending.append(("control", pair, hrir_configuration, control_path))
             for leakage_stage in leakage_stages:
+                token = _checkpoint_token(config, pair, hrir_configuration, "leakage")
                 refinement_token = ""
                 if leakage_stage == "leakage_fine":
                     refinement_token = "__" + hashlib.sha256(
@@ -829,7 +848,7 @@ def run_system_requirements(
 
     def record(kind: str, frame: pd.DataFrame, path: Path) -> None:
         nonlocal completed
-        frame.to_csv(path, index=False)
+        atomic_csv(frame, path)
         (control_parts if kind == "control" else leakage_parts).append(frame)
         completed += 1
         LOGGER.info("system requirements [%d/%d] completed %s", completed, task_count, path.stem)
@@ -994,6 +1013,8 @@ def run_system_requirements(
         strict=True,
     ):
         frame.to_csv(path, index=False)
+    write_comparison_groups(config, control_summary, metrics_dir / "control_comparison_groups.csv")
+    write_comparison_groups(config, leakage_summary, metrics_dir / "leakage_comparison_groups.csv")
     summary = {
         "scope": (
             "local repeated-measures pilot"

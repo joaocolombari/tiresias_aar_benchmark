@@ -82,6 +82,8 @@ system_requirements:
   evaluation_duration_s: 4.0
   source_separations_deg: [10, 20, 30, 40, 50, 60, 70, 80, 90, 100, 110, 120, 130, 140, 150, 160, 170, 180]
   sigma_policy: analytical_circular
+  # Integer complete cycles, minimum evaluation_duration_s; natural speech only.
+  complete_cycles: true
   sigma_to_separation_ratio: 0.4
   interferer_sides: [-1, 1]
   control_delays_ms: [0, 20, 40, 80, 120, 160, 200]
@@ -112,3 +114,24 @@ haspi_requirements:
 oracles:
   delay_ms: [0, 5, 10, 15, 20, 25, 30, 35, 40, 45, 50]
   leakage_sdr_db: [.inf, 40, 35, 30, 27.5, 25, 22.5, 20, 17.5, 15, 12.5, 10, 7.5, 5, 2.5, 0]
+
+sigma_robustness:
+  # Degradation of the analytical circular sigma under joint source-estimate
+  # delay x symmetric leakage. Sigma candidates are multipliers of the analytical
+  # optimum; the empirical best is a reference only, never an operational lookup.
+  # Disabled in the pilot: ~132k MBSTOI calls; run explicitly with sigma-robustness.
+  enabled: false
+  speech_styles: [regular, loud, whisper, slow, fast, lowpitch, highpitch]
+  pairs_per_style: 3
+  pair_selection_mode: reuse_sigma_validation
+  evaluation_duration_s: 4.0
+  source_separations_deg: [30, 60, 120, 180]
+  head_angle_step_deg: 10
+  interferer_sides: [-1, 1]
+  estimate_delays_ms: [0, 5, 10, 20, 40]
+  leakage_sdr_db: [.inf, 20, 10]
+  sigma_multipliers: [0.5, 0.75, 1.0, 1.25, 1.5, 2.0]
+  practical_margin: 0.01
+  bootstrap_samples: 5000
+  bootstrap_seed: 20261206
+  workers: 0

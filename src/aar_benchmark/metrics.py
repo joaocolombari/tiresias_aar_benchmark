@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Callable
 
 import numpy as np
+from .provenance import cached_metric
 
 
 EPS = 1e-12
@@ -49,6 +50,7 @@ def load_bisgaard_audiograms(
     return {profile: available[profile] for profile in profiles}
 
 
+@cached_metric
 def haspi_score(
     clean: np.ndarray,
     degraded: np.ndarray,
@@ -140,6 +142,7 @@ def haspi_ear_scores(
     }
 
 
+@cached_metric
 def mbstoi_score(
     clean_left: np.ndarray,
     clean_right: np.ndarray,
@@ -252,10 +255,11 @@ def separator_metrics(
     estimate_b: np.ndarray,
     source_a: np.ndarray,
     source_b: np.ndarray,
+    sample_rate_hz: int | None = None,
 ) -> dict[str, float]:
     projection_a = source_projection_metrics(estimate_a, source_a, source_b)
     projection_b = source_projection_metrics(estimate_b, source_a, source_b)
-    return {
+    result = {
         "separator_si_sdr_a_db": float(np.nanmean([si_sdr(source_a[:, ear], estimate_a[:, ear]) for ear in range(2)])),
         "separator_si_sdr_b_db": float(np.nanmean([si_sdr(source_b[:, ear], estimate_b[:, ear]) for ear in range(2)])),
         "separator_a_target_retention_db": projection_a["effective_gain_a_db"],
@@ -266,7 +270,40 @@ def separator_metrics(
         "separator_b_leakage_ratio_db": float(
             20.0 * np.log10((abs(projection_b["coefficient_b"]) + EPS) / (abs(projection_b["coefficient_a"]) + EPS))
         ),
+        "separator_a_unexplained_energy_fraction": projection_a["unmodelled_energy"] / (float(np.sum(estimate_a**2)) + EPS),
+        "separator_b_unexplained_energy_fraction": projection_b["unmodelled_energy"] / (float(np.sum(estimate_b**2)) + EPS),
     }
+    if sample_rate_hz is not None:
+        for name, reference, estimate in (("a", source_a, estimate_a), ("b", source_b, estimate_b)):
+            clean = spatial_cues(reference, sample_rate_hz)
+            processed = spatial_cues(estimate, sample_rate_hz)
+            result[f"separator_{name}_ild_error_db"] = processed["ild_db"] - clean["ild_db"]
+            result[f"separator_{name}_itd_error_us"] = processed["itd_us"] - clean["itd_us"]
+    return result
+
+
+def spatial_cues(signal: np.ndarray, sample_rate_hz: int) -> dict[str, float]:
+    """Broadband energy ILD and GCC-PHAT ITD within +/-1 ms.
+
+    Whole-utterance diagnostics, not a localization or spatial-quality model.
+    Silent channels yield NaN instead of a spurious finite cue.
+    """
+    signal = np.asarray(signal, dtype=float)
+    if signal.ndim != 2 or signal.shape[1] != 2 or sample_rate_hz <= 0:
+        raise ValueError("Spatial cues require stereo and a positive sample rate.")
+    energies = np.sum(signal**2, axis=0)
+    if np.any(energies <= EPS):
+        return {"ild_db": math.nan, "itd_us": math.nan}
+    n = len(signal)
+    fft_size = 1 << (2 * n - 1).bit_length()
+    spectrum = np.fft.rfft(signal, n=fft_size, axis=0)
+    cross = spectrum[:, 0] * np.conj(spectrum[:, 1])
+    correlation = np.fft.irfft(cross / np.maximum(np.abs(cross), EPS), n=fft_size)
+    bound = min(round(sample_rate_hz * .001), n - 1)
+    lags = np.arange(-bound, bound + 1)
+    lag = lags[np.argmax(correlation[lags % fft_size])]
+    return {"ild_db": float(10 * np.log10(energies[0] / energies[1])),
+            "itd_us": float(lag * 1e6 / sample_rate_hz)}
 
 
 def system_metrics(

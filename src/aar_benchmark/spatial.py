@@ -1,11 +1,14 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from functools import lru_cache
+from collections import OrderedDict
 from pathlib import Path
 
 import h5py
 import numpy as np
 from scipy.signal import fftconvolve, resample_poly
+from .provenance import file_digest, fingerprint
 
 
 def wrap_degrees(angle: float | np.ndarray) -> float | np.ndarray:
@@ -86,7 +89,29 @@ class HrirDatabase:
         )
 
 
+@lru_cache(maxsize=4)
+def _load_hrir(path: str, digest: str, receivers: tuple[int, int], rate: int) -> HrirDatabase:
+    return HrirDatabase(Path(path), receivers, rate)
+
+
+def load_hrir(path: Path, receiver_indices: tuple[int, int], output_rate: int) -> HrirDatabase:
+    return _load_hrir(str(path.resolve()), file_digest(path), receiver_indices, output_rate)
+
+
+_RENDER_CACHE: OrderedDict[str, np.ndarray] = OrderedDict()
+_RENDER_CACHE_BYTES = 64 * 1024 * 1024
+
+
 def render_binaural(source: np.ndarray, hrir: np.ndarray) -> np.ndarray:
     if source.ndim != 1 or hrir.ndim != 2 or hrir.shape[0] != 2:
         raise ValueError("source must be mono and hrir must have shape (2, taps)")
-    return np.stack([fftconvolve(source, hrir[ear], mode="full") for ear in range(2)], axis=1)
+    key = fingerprint((source, hrir))
+    if key in _RENDER_CACHE:
+        _RENDER_CACHE.move_to_end(key)
+        return _RENDER_CACHE[key].copy()
+    result = np.stack([fftconvolve(source, hrir[ear], mode="full") for ear in range(2)], axis=1)
+    if result.nbytes <= _RENDER_CACHE_BYTES:
+        while _RENDER_CACHE and sum(v.nbytes for v in _RENDER_CACHE.values()) + result.nbytes > _RENDER_CACHE_BYTES:
+            _RENDER_CACHE.popitem(last=False)
+        _RENDER_CACHE[key] = result.copy()
+    return result

@@ -64,7 +64,8 @@ def test_smoke_download_honors_configured_short_sofa(tmp_path: Path) -> None:
 
     sofas = [asset for asset in download_plan(config, "smoke") if asset.name.endswith(".sofa")]
 
-    assert [asset.name for asset in sofas] == ["Head_s.sofa"]
+    # Primary SOFA first, then every SOFA used by the HRIR configurations.
+    assert [asset.name for asset in sofas] == ["Head_s.sofa", "KEMAR_s.sofa"]
 
 
 def test_full_download_plan_contains_every_speaker_and_short_sofas(tmp_path: Path) -> None:

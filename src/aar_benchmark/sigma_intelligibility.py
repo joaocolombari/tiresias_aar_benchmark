@@ -15,6 +15,7 @@ from typing import Any, Callable
 
 import numpy as np
 import pandas as pd
+import soundfile as sf
 from scipy.integrate import trapezoid
 
 from .attention import gaussian_attention_gain
@@ -22,6 +23,10 @@ from .datasets import load_speech_segment
 from .metrics import mbstoi_score
 from .models import BenchmarkConfig, HrirConfiguration, SpeechItem
 from .spatial import HrirDatabase, render_binaural, unique_mirrored_sides, wrap_degrees
+from .spatial import load_hrir
+from .sigma_experiment import analytical_optimal_sigma_deg
+from .provenance import atomic_csv, configure_cache, fingerprint, implementation
+from .statistics import write_comparison_groups
 
 
 LOGGER = logging.getLogger("aar_benchmark.sigma_intelligibility")
@@ -113,6 +118,9 @@ def select_ears_style_pairs(
     """Select fixed speaker dyads repeated across the requested speech styles."""
     selected_styles = speech_styles or config.sigma_intelligibility.speech_styles
     selected_pairs = pairs_per_style or config.sigma_intelligibility.pairs_per_style
+    if getattr(config, "frozen_manifest", None) is not None:
+        from .manifests import frozen_pairs
+        return frozen_pairs(config, split, selected_styles, selected_pairs)
     by_style_and_speaker: dict[str, dict[str, list[Path]]] = {
         style: {} for style in selected_styles
     }
@@ -120,6 +128,14 @@ def select_ears_style_pairs(
         if len(path.relative_to(config.ears_root).parts) < 2:
             continue
         speaker = path.relative_to(config.ears_root).parts[0]
+        if getattr(getattr(config, "system_requirements", None), "complete_cycles", False):
+            from .system_requirements import control_duration_s
+            required_duration = max(control_duration_s(config, d, v)
+                for d in config.system_requirements.source_separations_deg
+                for v in config.system_requirements.angular_velocities_deg_s)
+            info = sf.info(path)
+            if info.frames / info.samplerate < required_duration:
+                continue
         for style in by_style_and_speaker:
             if path.stem.endswith(f"_{style}"):
                 by_style_and_speaker[style].setdefault(speaker, []).append(path)
@@ -308,8 +324,9 @@ def summarize_sigma_intelligibility(
     bootstrap_seed: int = 20261203,
 ) -> tuple[pd.DataFrame, pd.DataFrame]:
     pair_scores = _integrate_pair_scores(trials)
+    conditions = ["hrir_configuration", "source_separation_deg"]
     ranking = (
-        pair_scores.groupby(["source_separation_deg", "sigma_deg"], as_index=False)
+        pair_scores.groupby([*conditions, "sigma_deg"], as_index=False)
         .agg(
             mean_mbstoi=("angular_mean_mbstoi", "mean"),
             median_mbstoi=("angular_mean_mbstoi", "median"),
@@ -325,11 +342,11 @@ def summarize_sigma_intelligibility(
         )
     )
     ci_rows: list[dict[str, float]] = []
-    for (separation, sigma), group in pair_scores.groupby(
-        ["source_separation_deg", "sigma_deg"], sort=True
+    for (hrir_label, separation, sigma), group in pair_scores.groupby(
+        [*conditions, "sigma_deg"], sort=True
     ):
         digest = hashlib.sha256(
-            f"{bootstrap_seed}:{separation:g}:{sigma:g}".encode()
+            f"{bootstrap_seed}:{hrir_label}:{separation:g}:{sigma:g}".encode()
         ).digest()
         seed = int.from_bytes(digest[:8], "little")
         lower, upper = _bootstrap_interval(
@@ -339,14 +356,15 @@ def summarize_sigma_intelligibility(
         )
         ci_rows.append(
             {
+                "hrir_configuration": hrir_label,
                 "source_separation_deg": float(separation),
                 "sigma_deg": float(sigma),
                 "ci95_low_mbstoi": lower,
                 "ci95_high_mbstoi": upper,
             }
         )
-    ranking = ranking.merge(pd.DataFrame(ci_rows), on=["source_separation_deg", "sigma_deg"])
-    ranking["intelligibility_rank"] = ranking.groupby("source_separation_deg")[
+    ranking = ranking.merge(pd.DataFrame(ci_rows), on=[*conditions, "sigma_deg"])
+    ranking["intelligibility_rank"] = ranking.groupby(conditions)[
         "mean_mbstoi"
     ].rank(method="first", ascending=False).astype(int)
     geometric_winners = policy.loc[policy["optimal"], ["source_separation_deg", "sigma_deg"]].rename(
@@ -356,26 +374,47 @@ def summarize_sigma_intelligibility(
     ranking["geometric_policy"] = np.isclose(
         ranking["sigma_deg"], ranking["geometric_sigma_deg"]
     )
-    best = ranking.groupby("source_separation_deg")["mean_mbstoi"].transform("max")
+    # Prefer the exact analytical candidate when supplied; the discrete-policy
+    # fallback keeps legacy tables readable without relabelling them as exact.
+    for keys, group in ranking.groupby(conditions):
+        exact = analytical_optimal_sigma_deg(float(keys[1]))
+        if np.isclose(group["sigma_deg"], exact, atol=1e-8, rtol=1e-8).any():
+            ranking.loc[group.index, "geometric_policy"] = np.isclose(
+                group["sigma_deg"], exact, atol=1e-8, rtol=1e-8)
+    best = ranking.groupby(conditions)["mean_mbstoi"].transform("max")
     ranking["mbstoi_loss_vs_best"] = best - ranking["mean_mbstoi"]
     best_intervals = ranking.loc[
         ranking["intelligibility_rank"] == 1,
-        ["source_separation_deg", "ci95_low_mbstoi", "ci95_high_mbstoi"],
+        [*conditions, "ci95_low_mbstoi", "ci95_high_mbstoi"],
     ].rename(
         columns={
             "ci95_low_mbstoi": "best_ci95_low_mbstoi",
             "ci95_high_mbstoi": "best_ci95_high_mbstoi",
         }
     )
-    ranking = ranking.merge(best_intervals, on="source_separation_deg", how="left")
-    intervals_overlap = (
-        ranking["ci95_high_mbstoi"] >= ranking["best_ci95_low_mbstoi"]
-    ) & (ranking["ci95_low_mbstoi"] <= ranking["best_ci95_high_mbstoi"])
+    ranking = ranking.merge(best_intervals, on=conditions, how="left")
+    # Paired loss, not overlap of marginal confidence intervals. These are
+    # development comparisons against a data-selected winner, not held-out proof.
+    paired_rows = []
+    for keys, group in ranking.groupby(conditions, sort=True):
+        selected = pair_scores.loc[
+            (pair_scores["hrir_configuration"] == keys[0])
+            & np.isclose(pair_scores["source_separation_deg"], keys[1])]
+        wide = selected.pivot(index="pair_id", columns="sigma_deg", values="angular_mean_mbstoi")
+        winner = float(group.loc[group["intelligibility_rank"] == 1, "sigma_deg"].iloc[0])
+        for index, row in group.iterrows():
+            differences = (wide[winner] - wide[float(row.sigma_deg)]).dropna().to_numpy()
+            low, high = _bootstrap_interval(differences, bootstrap_samples, bootstrap_seed)
+            paired_rows.append((index, low, high))
+    for index, low, high in paired_rows:
+        ranking.loc[index, "paired_loss_ci95_low"] = low
+        ranking.loc[index, "paired_loss_ci95_high"] = high
+    ranking["noninferior_to_best"] = ranking["paired_loss_ci95_high"] <= practical_margin
     ranking["practically_equivalent_to_best"] = (
-        ranking["mbstoi_loss_vs_best"] <= practical_margin
-    ) & intervals_overlap
+        ranking["noninferior_to_best"]
+        & (ranking["paired_loss_ci95_low"] >= -practical_margin))
     ranking = ranking.sort_values(
-        ["source_separation_deg", "intelligibility_rank", "sigma_deg"]
+        [*conditions, "intelligibility_rank", "sigma_deg"]
     ).reset_index(drop=True)
     return ranking, pair_scores
 
@@ -397,7 +436,7 @@ def _evaluate_pair(
     )
     target_mono = load_speech_segment(pair.target, config)[:evaluation_samples]
     interferer_mono = load_speech_segment(pair.interferer, config)[:evaluation_samples]
-    hrir = HrirDatabase(
+    hrir = load_hrir(
         hrir_config.sofa_path,
         hrir_config.receiver_indices,
         config.audio.sample_rate_hz,
@@ -551,23 +590,26 @@ def _task_checkpoint_path(
         },
         "metric": f"{metric.__module__}.{metric.__qualname__}",
     }
-    fingerprint = hashlib.sha256(
-        json.dumps(fingerprint_payload, sort_keys=True).encode()
-    ).hexdigest()[:12]
+    fingerprint_payload.update({
+        "seed": config.seed, "audio": config.audio, "spatial": config.spatial,
+        "target_file": pair.target.path, "interferer_file": pair.interferer.path,
+        "sofa_file": hrir_config.sofa_path,
+        "grid_coarseness": config.sigma_intelligibility.mbstoi_grid_coarseness,
+        "implementation": implementation("sigma_intelligibility", "sigma_experiment",
+                                         "metrics", "datasets", "spatial"),
+    })
+    token = fingerprint(fingerprint_payload)[:16]
     safe_label = re.sub(r"[^A-Za-z0-9_.-]+", "_", hrir_config.label)
     return (
         run_dir
         / "checkpoints"
         / "sigma_intelligibility"
-        / f"{stage_name}__{safe_label}__{pair.pair_id}__{fingerprint}.csv"
+        / f"{stage_name}__{safe_label}__{pair.pair_id}__{token}.csv"
     )
 
 
 def _write_checkpoint(path: Path, rows: list[dict[str, object]]) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    temporary = path.with_suffix(".tmp")
-    pd.DataFrame(rows).to_csv(temporary, index=False)
-    temporary.replace(path)
+    atomic_csv(pd.DataFrame(rows), path)
 
 
 def _coarse_candidate_map(
@@ -593,6 +635,7 @@ def _coarse_candidate_map(
         selected = set(coarse)
         if not geometric.empty:
             selected.add(float(geometric.iloc[0]))
+        selected.add(analytical_optimal_sigma_deg(float(separation)))
         candidate_map[float(separation)] = tuple(sorted(selected))
     return candidate_map
 
@@ -606,15 +649,13 @@ def _refined_candidate_map(
     radius = config.sigma_intelligibility.refinement_radius_deg
     refined: dict[float, tuple[float, ...]] = {}
     for separation, coarse_sigmas in coarse_map.items():
-        winner = float(
-            coarse_ranking.loc[
+        winners = coarse_ranking.loc[
                 np.isclose(coarse_ranking["source_separation_deg"], separation)
                 & (coarse_ranking["intelligibility_rank"] == 1),
                 "sigma_deg",
-            ].iloc[0]
-        )
+            ].to_numpy(dtype=float)
         selected = set(coarse_sigmas)
-        selected.update(value for value in available if abs(value - winner) <= radius)
+        selected.update(value for value in available if any(abs(value - winner) <= radius for winner in winners))
         refined[separation] = tuple(sorted(selected))
     return refined
 
@@ -769,6 +810,7 @@ def run_sigma_intelligibility(
 ) -> tuple[Path, Path, Path] | None:
     if not config.sigma_intelligibility.enabled:
         return None
+    configure_cache(run_dir)
     policy_path = run_dir / "metrics" / "sigma_policy_by_separation.csv"
     if not policy_path.is_file():
         raise FileNotFoundError(f"missing geometric sigma policy: {policy_path}")
@@ -812,7 +854,8 @@ def run_sigma_intelligibility(
         estimated_metric_calls = coarse_calls + refined_calls
     else:
         candidate_map = {
-            float(separation): tuple(_candidate_sigmas(policy, separation, config))
+            float(separation): tuple(sorted(set(_candidate_sigmas(policy, separation, config))
+                | {analytical_optimal_sigma_deg(float(separation))}))
             for separation in config.spatial_envelope.source_separations_deg
         }
         rows, estimated_metric_calls = _evaluate_stage(
@@ -864,7 +907,7 @@ def run_sigma_intelligibility(
         exhaustive_map = {
             convergence_separation: tuple(
                 config.spatial_envelope.sigma_values_deg
-            )
+            ) + (analytical_optimal_sigma_deg(convergence_separation),)
         }
         exhaustive_rows, convergence_calls = _evaluate_stage(
             config,
@@ -898,20 +941,24 @@ def run_sigma_intelligibility(
             config.sigma_intelligibility.bootstrap_samples,
             config.sigma_intelligibility.bootstrap_seed,
         )
-        exhaustive_best = exhaustive_ranking.loc[
-            exhaustive_ranking["intelligibility_rank"] == 1
-        ].iloc[0]
-        adaptive_best = adaptive_ranking.loc[
-            adaptive_ranking["intelligibility_rank"] == 1
-        ].iloc[0]
-        exhaustive_at_adaptive = exhaustive_ranking.loc[
-            np.isclose(exhaustive_ranking["sigma_deg"], adaptive_best.sigma_deg)
-        ].iloc[0]
+        checks = []
+        for label in exhaustive_ranking["hrir_configuration"].unique():
+            dense = exhaustive_ranking.loc[exhaustive_ranking["hrir_configuration"] == label]
+            reduced = adaptive_ranking.loc[adaptive_ranking["hrir_configuration"] == label]
+            exhaustive_best = dense.loc[dense["intelligibility_rank"] == 1].iloc[0]
+            adaptive_best = reduced.loc[reduced["intelligibility_rank"] == 1].iloc[0]
+            exhaustive_at_adaptive = dense.loc[
+                np.isclose(dense["sigma_deg"], adaptive_best.sigma_deg)].iloc[0]
+            checks.append((float(exhaustive_best.mean_mbstoi - exhaustive_at_adaptive.mean_mbstoi),
+                           str(label), exhaustive_best, adaptive_best, exhaustive_at_adaptive))
+        _, worst_label, exhaustive_best, adaptive_best, exhaustive_at_adaptive = max(checks, key=lambda c: c[0])
         convergence_loss = float(
             exhaustive_best.mean_mbstoi - exhaustive_at_adaptive.mean_mbstoi
         )
         tolerance = config.sigma_intelligibility.convergence_mbstoi_tolerance
         convergence_summary = {
+            "worst_hrir_configuration": worst_label,
+            "configuration_losses": {c[1]: c[0] for c in checks},
             "source_separation_deg": convergence_separation,
             "pair_ids": sorted(convergence_pair_ids),
             "adaptive_head_angle_step_deg": config.sigma_intelligibility.head_angle_step_deg,
@@ -938,14 +985,25 @@ def run_sigma_intelligibility(
             index=False,
         )
         if not convergence_summary["passed"]:
-            LOGGER.warning(
-                "coarse-to-fine convergence failed: MBSTOI loss %.6f exceeds %.6f",
-                convergence_loss,
-                tolerance,
-            )
+            raise RuntimeError(
+                f"Coarse-to-fine audit failed: worst-HATS loss {convergence_loss:.6f} > {tolerance:.6f}. "
+                "Use the dense grid or revise the search on development data.")
     trials.to_csv(trials_path, index=False)
     pair_scores.to_csv(pair_scores_path, index=False)
     ranking.to_csv(ranking_path, index=False)
+    write_comparison_groups(config, ranking, metrics_dir / "sigma_comparison_groups.csv")
+    contrasts = []
+    for (label, separation), group in ranking.groupby(["hrir_configuration", "source_separation_deg"]):
+        winner = float(group.loc[group["intelligibility_rank"] == 1, "sigma_deg"].iloc[0])
+        analytical = float(group.loc[group["geometric_policy"], "sigma_deg"].iloc[0])
+        scores = pair_scores.loc[(pair_scores["hrir_configuration"] == label)
+            & np.isclose(pair_scores["source_separation_deg"], separation)]
+        wide = scores.pivot(index="pair_id", columns="sigma_deg", values="angular_mean_mbstoi")
+        for pair_id, values in wide.iterrows():
+            contrasts.append({"pair_id": pair_id, "hrir_configuration": label,
+                "source_separation_deg": separation, "paired_policy_loss": values[winner] - values[analytical],
+                "scope": "development comparison; winner selected on these data"})
+    atomic_csv(pd.DataFrame(contrasts), metrics_dir / "sigma_policy_contrasts.csv")
 
     winners = ranking.loc[ranking["intelligibility_rank"] == 1]
     geometric = ranking.loc[ranking["geometric_policy"]]
@@ -986,22 +1044,24 @@ def run_sigma_intelligibility(
         "Scores are integrated over head angle before aggregation by pair. It predicts",
         "intelligibility and is not a listening test.",
         "",
-        "| Separation (deg) | Geometric sigma (deg) | MBSTOI-best sigma (deg) | Geometric-policy MBSTOI, mean [95% CI] | Loss from best | Practically equivalent |",
-        "|---:|---:|---:|---:|---:|:---:|",
+        "| HATS/microphone | Separation (deg) | Analytical sigma (deg) | MBSTOI-best sigma (deg) | Policy MBSTOI, mean [95% CI] | Loss from best | Paired noninferiority |",
+        "|---|---:|---:|---:|---:|---:|:---:|",
     ]
-    for separation in sorted(ranking["source_separation_deg"].unique()):
+    for (label, separation), condition in ranking.groupby(["hrir_configuration", "source_separation_deg"], sort=True):
         best_row = winners.loc[
             np.isclose(winners["source_separation_deg"], separation)
+            & (winners["hrir_configuration"] == label)
         ].iloc[0]
         policy_row = geometric.loc[
             np.isclose(geometric["source_separation_deg"], separation)
+            & (geometric["hrir_configuration"] == label)
         ].iloc[0]
         report.append(
-            f"| {separation:g} | {policy_row.sigma_deg:g} | {best_row.sigma_deg:g} | "
+            f"| {label} | {separation:g} | {policy_row.sigma_deg:g} | {best_row.sigma_deg:g} | "
             f"{policy_row.mean_mbstoi:.4f} "
             f"[{policy_row.ci95_low_mbstoi:.4f}, {policy_row.ci95_high_mbstoi:.4f}] | "
             f"{policy_row.mbstoi_loss_vs_best:.4f} | "
-            f"{'yes' if policy_row.practically_equivalent_to_best else 'no'} |"
+            f"{'yes' if policy_row.noninferior_to_best else 'no'} |"
         )
     if convergence_summary is not None:
         report.extend(

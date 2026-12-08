@@ -13,11 +13,23 @@ source center, separation, sigma, HATS and microphone configuration, and a
 dense controlled delay-by-leakage surface. A fixed 10 dB leakage example is no
 longer an adequate representation of the experiment.
 
-`spatial_scene_manifest.csv` is the authoritative factorial scene list for the
-full separator comparison. The small materialized `scenes/` directory remains
-an adaptor smoke test. Before the full separator run, the parent repository
-must expose a batched materialization interface for this manifest so the grid
-can be processed without retaining every rendered WAV simultaneously.
+`factorial_scene_manifest.csv` is the authoritative **target-centred** factorial
+scene list for the separator comparison. `spatial_scene_manifest.csv` belongs
+to the older head-forward diagnostic and must not be substituted for it.
+The parent now exposes `factorial-manifest`, `materialize-batch`, `run-adapter`
+and `collect-batches`; see the README for executable commands. Each materialized
+batch is accepted by `run-separator` as its `--run-dir`. Full collection rejects
+missing and overlapping scenes. The small initial `scenes/` directory remains
+an adaptor smoke test.
+
+All evaluations use the **analytical circular sigma optimum**. The empirical
+MBSTOI winner only validates the simplification; do not implement a competing
+per-condition sigma lookup.
+
+The shared definitive partition is produced by `freeze-manifests` and selected
+with `speech.frozen_manifest`. Consume its training speaker list, exclude every
+validation/test speaker, and record the manifest digest with weights. Pilot
+results using reused validation speakers must not be reported as held-out tests.
 
 CEC2 is intentionally ignored in the current parent pipeline. It appeared in
 the submodule without an agreed role and should not be reintroduced here until
@@ -76,6 +88,22 @@ retain the separator's native delay. `result.json` must contain:
 Source ordering must follow the A/B identities in each scene manifest. Any
 permutation strategy belongs to the separator implementation and must be
 reported.
+
+For factorial estimates, record the input `mixture_sha256`; `run-adapter` adds
+it after invoking the command. Report `delay_measurement.status` and `.method`
+separately from `delay_samples`. Supply `runtime.rtf` and `.scope` from actual
+inference instrumentation when available. Missing values remain unknown.
+Parent launcher wall time includes process startup, so it is not a measurement
+of block deadlines or algorithmic latency.
+
+Common diagnostics include whole-utterance broadband ITD/ILD errors and
+unexplained projection energy. These describe observable consequences, not the
+internal cause of every embedding-dependent or nonlinear artifact.
+
+**Upstream synchronization required:** the pinned submodule README still uses
+`direct + gain * estimate`. Its formula and residual-source pilots are not the
+joint experimental contract. Brian must update those descriptions together
+with his adapter; the parent does not silently update the submodule revision.
 
 ## Authority and change control
 

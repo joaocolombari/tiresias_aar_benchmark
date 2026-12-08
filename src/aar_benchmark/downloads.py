@@ -70,7 +70,12 @@ def download_plan(config: BenchmarkConfig, scope: DownloadScope) -> list[Downloa
             f"automatic MMHR-HRIR download requires one of: {supported}; "
             f"configured: {requested_sofa}"
         )
-    sofa_names = (requested_sofa,) if scope == "smoke" else SHORT_MMHR_FILES
+    # Smoke scope fetches the primary SOFA plus every SOFA the configured
+    # HATS/microphone conditions use, so a multi-HATS run needs no manual copy.
+    configured = [requested_sofa] + [
+        hrir.sofa_path.name for hrir in config.spatial_envelope.hrir_configurations
+        if hrir.sofa_path.name in SHORT_MMHR_FILES]
+    sofa_names = tuple(dict.fromkeys(configured)) if scope == "smoke" else SHORT_MMHR_FILES
     for name in sofa_names:
         destination = config.mmhr_sofa.parent / name
         assets.append(

@@ -1,0 +1,93 @@
+# Prespecified OVERNIGHT reduced-grid audit. Not a paper-facing test campaign.
+# Scope: available local corpus and KEMAR intra-aural HRIR only. Passing this
+# audit does not generalize to other HATS, microphone types, corpora or grids.
+experiment_id: jaes_local_validation_overnight_v1
+seed: 20261207
+paths:
+  ears_root: ../datasets/EARS
+  mmhr_sofa: ../datasets/MMHR-HRIR/KEMAR_s.sofa
+  output_root: ../outputs
+audio:
+  sample_rate_hz: 44100
+  segment_duration_s: 4
+  source_rms_dbfs: -26
+speech:
+  speakers: {train: 2, validation: 2, test: 2}
+  segments_per_speaker: 1
+  scenes: {train: 1, validation: 1, test: 1}
+spatial:
+  receiver_indices: [0, 1]
+  elevation_deg: 0
+  positive_azimuth_direction: left
+  geometries_deg: [[-30, 30]]
+attention:
+  head_yaw_mode: source_a
+  head_yaw_deg: 0
+  sigma_deg: 30
+  maximum_gain_db: 10
+spatial_envelope:
+  hrir_configurations:
+    - hats: KEMAR
+      microphone: ears
+      sofa_path: ../datasets/MMHR-HRIR/KEMAR_s.sofa
+      receiver_indices: [0, 1]
+      comparison_groups: [cross_hats_intra]
+  scene_centers_deg: [0]
+  # Sentinel separations, including both extremes and the two intermediate
+  # regimes used by the local fast audit.
+  source_separations_deg: [10, 20, 60, 90, 130, 180]
+  source_azimuth_range_deg: [-180, 180]
+  sigma_values_deg: [4, 12, 24, 40, 48, 60, 72, 90]
+sigma_intelligibility:
+  enabled: true
+  # Every style here has at least 12 s of natural speech for all six local
+  # speakers, which integer complete control cycles require.
+  speech_styles: [regular, loud, slow, whisper]
+  pairs_per_style: 1
+  head_angle_step_deg: 20
+  interferer_sides: [-1, 1]
+  candidate_mode: coarse_to_fine
+  coarse_sigma_step_deg: 8
+  refinement_radius_deg: 8
+  evaluation_duration_s: 2
+  mbstoi_grid_coarseness: 10
+  practical_equivalence_margin: 0.01
+  bootstrap_samples: 1000
+  bootstrap_seed: 20261208
+  convergence_enabled: true
+  convergence_separation_deg: 60
+  convergence_pair_count: 1
+  workers: 4
+system_requirements:
+  enabled: true
+  speech_styles: [regular, loud, slow, whisper]
+  pairs_per_style: 1
+  pair_selection_mode: reuse_sigma_validation
+  evaluation_duration_s: 4
+  complete_cycles: true
+  source_separations_deg: [20, 60, 130, 180]
+  sigma_policy: analytical_circular
+  interferer_sides: [-1, 1]
+  control_delays_ms: [0, 40, 200]
+  angular_velocities_deg_s: [30, 120]
+  separator_sdr_candidate_mode: all
+  coarse_leakage_sdr_db: [.inf, 10, 0]
+  leakage_sdr_db: [.inf, 10, 0]
+  dynamic_hrir_step_deg: 2
+  bootstrap_samples: 1000
+  workers: 4
+haspi_requirements:
+  enabled: true
+  audiogram_csv: ../src/aar_benchmark/resources/bisgaard_2010_audiograms.csv
+  profiles: [NH, N3]
+  presentation_level_db_spl: 65
+  source_separations_deg: [20, 60, 130, 180]
+  control_delays_ms: [0, 40]
+  angular_velocities_deg_s: [30, 120]
+  separator_sdr_db: [.inf, 10, 0]
+  bootstrap_samples: 1000
+  bootstrap_seed: 20261209
+  workers: 4
+oracles:
+  delay_ms: [0, 20]
+  leakage_sdr_db: [.inf, 10, 0]

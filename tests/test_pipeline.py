@@ -191,7 +191,7 @@ def _write_config(path: Path, ears: Path, sofa: Path, output: Path, sample_rate:
     path.write_text(yaml.safe_dump(payload, sort_keys=False), encoding="utf-8")
 
 
-def test_enabled_experiments_require_the_same_fixed_dyad_count(
+def test_validation_and_test_can_have_different_dyad_counts(
     tmp_path: Path,
 ) -> None:
     pilot_path = Path(__file__).parents[1] / "configs" / "pilot.yaml"
@@ -200,8 +200,9 @@ def test_enabled_experiments_require_the_same_fixed_dyad_count(
     config_path = tmp_path / "mismatched_dyads.yaml"
     config_path.write_text(yaml.safe_dump(payload, sort_keys=False), encoding="utf-8")
 
-    with pytest.raises(ConfigError, match="same number of fixed speaker dyads"):
-        load_config(config_path)
+    config = load_config(config_path)
+    assert config.sigma_intelligibility.pairs_per_style == 3
+    assert config.system_requirements.pairs_per_style == 2
 
 
 def test_complete_synthetic_pipeline(tmp_path: Path) -> None:

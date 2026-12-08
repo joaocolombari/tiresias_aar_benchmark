@@ -20,6 +20,7 @@ from .pipeline import (
     run_separator_pipeline,
 )
 from .sigma_intelligibility import run_sigma_intelligibility
+from .sigma_robustness import run_sigma_robustness
 from .system_requirements import run_system_requirements
 
 
@@ -110,6 +111,35 @@ def _parser() -> argparse.ArgumentParser:
     )
     requirements.add_argument("--log-file", type=Path)
 
+    robustness = subcommands.add_parser(
+        "sigma-robustness",
+        help="joint estimate-delay x leakage surface and analytical-sigma robustness (MBSTOI)",
+    )
+    robustness.add_argument("--config", required=True, type=Path)
+    robustness.add_argument("--run-dir", required=True, type=Path)
+    robustness.add_argument("--workers", type=int,
+                            help="override workers; 0 selects up to eight automatically")
+    robustness.add_argument("--log-file", type=Path)
+
+    report_parser = subcommands.add_parser(
+        "robustness-report",
+        help="figures and tables for sigma-robustness / reinforcement-scale runs",
+    )
+    report_parser.add_argument("--sigma-run", type=Path)
+    report_parser.add_argument("--lambda-run", type=Path)
+    report_parser.add_argument("--output", required=True, type=Path)
+    report_parser.add_argument("--formats", nargs="+", default=["png", "pdf"])
+
+    preflight_parser = subcommands.add_parser(
+        "hrir-preflight",
+        help="inspect SOFA receivers and verify left/right lateralization for every HRIR configuration",
+    )
+    preflight_parser.add_argument("--config", required=True, type=Path)
+    preflight_parser.add_argument("--output", type=Path,
+                                  help="JSON report path (default: print only)")
+    preflight_parser.add_argument("--inspect", type=Path, action="append", default=[],
+                                  help="additionally dump the receiver/metadata description of a SOFA file")
+
     haspi = subcommands.add_parser(
         "haspi-requirements",
         help="evaluate hearing-loss-aware oracle requirements without hearing-aid processing",
@@ -177,6 +207,38 @@ def _parser() -> argparse.ArgumentParser:
     )
     campaign.add_argument("--log-file", type=Path)
 
+    freeze = subcommands.add_parser("freeze-manifests", help="freeze portable training/validation/test speakers and files")
+    freeze.add_argument("--config", type=Path, required=True)
+    freeze.add_argument("--output", type=Path, required=True)
+    precision = subcommands.add_parser("precision-plan", help="size held-out dyads using development paired differences")
+    precision.add_argument("--input", type=Path, required=True)
+    precision.add_argument("--metric", required=True)
+    precision.add_argument("--output", type=Path, required=True)
+    precision.add_argument("--half-width", type=float, default=.005)
+    precision.add_argument("--margin", type=float, default=.01)
+    precision.add_argument("--max-dyads", type=int, default=50)
+    for name in ("factorial-manifest", "materialize-batch"):
+        batch = subcommands.add_parser(name)
+        batch.add_argument("--config", type=Path, required=True)
+        batch.add_argument("--run-dir", type=Path, required=True)
+        if name == "materialize-batch":
+            batch.add_argument("--offset", type=int, default=0)
+            batch.add_argument("--size", type=int, default=16)
+    adapter = subcommands.add_parser("run-adapter", help="execute a separator command contract over one batch")
+    adapter.add_argument("--batch-dir", type=Path, required=True)
+    adapter.add_argument("--spec", type=Path, required=True)
+    adapter.add_argument("--estimates-dir", type=Path, required=True)
+    collect = subcommands.add_parser("collect-batches", help="require complete, non-overlapping factorial results")
+    collect.add_argument("--run-dir", type=Path, required=True)
+    collect.add_argument("--separator", required=True)
+    validation = subcommands.add_parser("validate-local", help="time-bounded real-model and reduced-grid audit")
+    validation.add_argument("--config", type=Path, default=Path("configs/validation.yaml"))
+    validation.add_argument("--output", type=Path, required=True)
+    validation.add_argument("--max-seconds", type=float, default=3600)
+    validation.add_argument("--dense-angle-step", type=float, default=10)
+    validation.add_argument("--dense-sigma-step", type=float, default=None,
+                            help="exhaustive sigma grid step for the dense reference; default uses configured sigma values")
+
     for scope in ("smoke", "full"):
         download = subcommands.add_parser(
             f"data-download-{scope}",
@@ -201,7 +263,31 @@ def main(argv: list[str] | None = None) -> None:
         handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(message)s"))
         logging.getLogger().addHandler(handler)
     try:
-        if args.command == "doctor":
+        if args.command == "validate-local":
+            from .validation import validate_local
+            result = validate_local(args.config, args.output.resolve(), args.max_seconds, args.dense_angle_step,
+                                    args.dense_sigma_step)
+            print(result)
+            if json.loads(result.read_text())["status"] != "passed":
+                raise SystemExit(2)
+        elif args.command == "freeze-manifests":
+            from .manifests import freeze_manifest
+            print(freeze_manifest(load_config(args.config), args.output.resolve()))
+        elif args.command == "precision-plan":
+            from .statistics import precision_plan
+            print(precision_plan(args.input, args.metric, args.output, args.half_width, args.margin, args.max_dyads))
+        elif args.command in {"factorial-manifest", "materialize-batch"}:
+            from .batches import factorial_manifest, materialize_batch
+            config, run_dir = load_config(args.config), args.run_dir.resolve()
+            print(factorial_manifest(config, run_dir) if args.command == "factorial-manifest"
+                  else materialize_batch(config, run_dir, args.offset, args.size))
+        elif args.command == "run-adapter":
+            from .batches import run_adapter
+            print(run_adapter(args.batch_dir.resolve(), args.spec.resolve(), args.estimates_dir.resolve()))
+        elif args.command == "collect-batches":
+            from .batches import collect_batches
+            print(collect_batches(args.run_dir.resolve(), args.separator))
+        elif args.command == "doctor":
             config = load_config(args.config)
             initial = doctor(config)
             if initial["errors"] and offer_download(config, initial["errors"]):
@@ -269,6 +355,33 @@ def main(argv: list[str] | None = None) -> None:
                 config, args.run_dir.resolve(), stage=args.stage
             )
             print(json.dumps([str(path) for path in result], indent=2))
+        elif args.command == "sigma-robustness":
+            config = load_config(args.config)
+            if not config.sigma_robustness.enabled:
+                config = replace(config, sigma_robustness=replace(config.sigma_robustness, enabled=True))
+            if args.workers is not None:
+                if args.workers < 0:
+                    raise ValueError("workers cannot be negative")
+                config = replace(config, sigma_robustness=replace(
+                    config.sigma_robustness, workers=args.workers))
+            result = run_sigma_robustness(config, args.run_dir.resolve())
+            print(json.dumps([str(path) for path in result], indent=2))
+        elif args.command == "robustness-report":
+            from .robustness_report import build_robustness_report
+            paths = build_robustness_report(
+                args.sigma_run.resolve() if args.sigma_run else None,
+                args.lambda_run.resolve() if args.lambda_run else None,
+                args.output.resolve(), tuple(args.formats))
+            print(json.dumps([str(p) for p in paths], indent=2))
+        elif args.command == "hrir-preflight":
+            from .hrir_preflight import inspect_sofa, preflight
+            for sofa in args.inspect:
+                print(json.dumps(inspect_sofa(sofa.resolve()), indent=2))
+            report = preflight(load_config(args.config),
+                               args.output.resolve() if args.output else None)
+            print(json.dumps(report, indent=2))
+            if not report["passed"]:
+                raise SystemExit(2)
         elif args.command == "haspi-requirements":
             config = load_config(args.config)
             if not config.haspi_requirements.enabled:
@@ -302,6 +415,9 @@ def main(argv: list[str] | None = None) -> None:
                 ),
                 system_requirements=replace(
                     config.system_requirements, workers=args.workers
+                ),
+                haspi_requirements=replace(
+                    config.haspi_requirements, workers=args.workers
                 ),
             )
             separators = tuple(parse_separator_spec(value) for value in args.separator)

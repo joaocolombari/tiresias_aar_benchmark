@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import logging
 import sys
 from dataclasses import replace
@@ -22,6 +23,8 @@ from .sigma_experiment import run_sigma_experiment
 from .sigma_intelligibility import run_sigma_intelligibility
 from .spatial_envelope import run_spatial_envelope
 from .system_requirements import run_system_requirements
+from .sigma_robustness import run_sigma_robustness
+from .provenance import atomic_text, require_compatible_run, configure_cache
 
 
 LOGGER = logging.getLogger("aar_benchmark.campaign")
@@ -169,6 +172,7 @@ def resolve_campaign_data(
 
 
 def _resume_phase_a(config: BenchmarkConfig, run_dir: Path) -> None:
+    require_compatible_run(config, run_dir)
     required = (run_dir / "run_manifest.json", run_dir / "scene_manifest.csv")
     missing = [path.name for path in required if not path.is_file()]
     if missing:
@@ -203,14 +207,27 @@ def run_campaign(
     )
 
     run_dir = (config.output_root / run_id).resolve()
+    configure_cache(run_dir)
+    from .hrir_preflight import preflight
+    # Gate before any expensive work; the report is written after Phase A setup
+    # because --restart removes the run directory.
+    preflight_report = preflight(config)
+    if not preflight_report["passed"]:
+        raise RuntimeError(
+            "HRIR preflight failed (receiver map, lateralization, direction grid or "
+            "comparison groups): " + json.dumps(preflight_report, indent=2))
     if restart or not run_dir.exists():
         LOGGER.info("starting Phase A in %s", run_dir)
         run_oracle_pipeline(config, run_id, overwrite=restart)
     else:
         _resume_phase_a(config, run_dir)
+    atomic_text(run_dir / "hrir_preflight.json", json.dumps(preflight_report, indent=2))
 
     LOGGER.info("running resumable control-path and separator-SDR analyses")
     run_system_requirements(config, run_dir, stage="all")
+    if config.sigma_robustness.enabled:
+        LOGGER.info("running resumable estimate-delay x leakage sigma-robustness study")
+        run_sigma_robustness(config, run_dir)
     if config.haspi_requirements.enabled:
         LOGGER.info("running resumable HASPI analyses without hearing-aid processing")
         run_haspi_requirements(config, run_dir, stage="all")

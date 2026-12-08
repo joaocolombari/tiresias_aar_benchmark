@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import random
+from functools import lru_cache
 from collections import defaultdict
 from pathlib import Path
 
@@ -10,6 +11,7 @@ import soundfile as sf
 from scipy.signal import resample_poly
 
 from .models import BenchmarkConfig, SceneRecord, SpeechItem
+from .provenance import file_digest
 
 
 SUPPORTED_AUDIO = {".wav", ".flac"}
@@ -26,6 +28,9 @@ def discover_ears(root: Path) -> dict[str, list[Path]]:
 
 
 def select_speech(config: BenchmarkConfig) -> list[SpeechItem]:
+    if config.frozen_manifest is not None:
+        from .manifests import frozen_speech
+        return frozen_speech(config)
     grouped = discover_ears(config.ears_root)
     eligible = sorted(
         speaker for speaker, files in grouped.items() if len(files) >= config.segments_per_speaker
@@ -91,24 +96,41 @@ def _stable_offset(item_id: str, available: int, required: int, seed: int) -> in
     return int.from_bytes(digest[:8], "little") % (available - required + 1)
 
 
-def load_speech_segment(item: SpeechItem, config: BenchmarkConfig) -> np.ndarray:
-    audio, source_rate = sf.read(item.path, always_2d=True, dtype="float64")
+def load_speech_segment(
+    item: SpeechItem, config: BenchmarkConfig, duration_s: float | None = None,
+) -> np.ndarray:
+    return _speech_segment(
+        str(item.path.resolve()), file_digest(item.path), item.item_id, config.seed,
+        config.audio.sample_rate_hz, duration_s or config.audio.segment_duration_s,
+        config.audio.source_rms_dbfs, duration_s is not None).copy()
+
+
+@lru_cache(maxsize=16)
+def _speech_segment(path: str, digest: str, item_id: str, seed: int, sample_rate: int,
+                    duration: float, rms_dbfs: float, strict: bool) -> np.ndarray:
+    audio, source_rate = sf.read(path, always_2d=True, dtype="float64")
     mono = np.mean(audio, axis=1)
-    if source_rate != config.audio.sample_rate_hz:
-        divisor = np.gcd(source_rate, config.audio.sample_rate_hz)
+    if source_rate != sample_rate:
+        divisor = np.gcd(source_rate, sample_rate)
         mono = resample_poly(
             mono,
-            config.audio.sample_rate_hz // divisor,
+            sample_rate // divisor,
             source_rate // divisor,
         )
-    required = int(round(config.audio.segment_duration_s * config.audio.sample_rate_hz))
-    offset = _stable_offset(item.item_id, len(mono), required, config.seed)
+    required = int(round(duration * sample_rate))
+    if strict and len(mono) < required:
+        raise ValueError(
+            f"Natural speech too short for complete trajectory: {Path(path).name}; "
+            f"need {required / sample_rate:g}s, have {len(mono) / sample_rate:g}s. "
+            "Select longer recordings; speech is never looped or padded for this experiment."
+        )
+    offset = _stable_offset(item_id, len(mono), required, seed)
     segment = mono[offset : offset + required]
     if len(segment) < required:
         segment = np.pad(segment, (0, required - len(segment)))
     segment = segment - np.mean(segment)
     rms = float(np.sqrt(np.mean(segment**2)))
     if rms < 1e-8:
-        raise ValueError(f"speech item is silent: {item.path}")
-    target_rms = 10.0 ** (config.audio.source_rms_dbfs / 20.0)
+        raise ValueError(f"speech item is silent: {Path(path).name}")
+    target_rms = 10.0 ** (rms_dbfs / 20.0)
     return (segment * (target_rms / rms)).astype(np.float64)

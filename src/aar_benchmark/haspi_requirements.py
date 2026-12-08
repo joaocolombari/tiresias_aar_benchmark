@@ -19,6 +19,10 @@ from .metrics import HaspiFunction, haspi_ear_scores, haspi_score, load_bisgaard
 from .models import BenchmarkConfig, HrirConfiguration
 from .sigma_intelligibility import _ProgressBar, StylePair, select_ears_style_pairs
 from .spatial import HrirDatabase, unique_mirrored_sides
+from .spatial import load_hrir
+from .provenance import (atomic_csv, configure_cache, fingerprint, scientific_payload,
+                         implementation)
+from .statistics import write_comparison_groups
 from .system_requirements import (
     _fit_length,
     _gain_vector,
@@ -28,6 +32,7 @@ from .system_requirements import (
     delayed_control,
     render_dynamic_binaural,
     triangle_head_trajectory,
+    control_speech,
 )
 
 
@@ -188,7 +193,7 @@ def evaluate_haspi_control_pair(
     sample_count = min(len(mono_target), len(mono_interferer))
     mono_target = mono_target[:sample_count]
     mono_interferer = mono_interferer[:sample_count]
-    hrir = HrirDatabase(
+    hrir = load_hrir(
         hrir_configuration.sofa_path,
         hrir_configuration.receiver_indices,
         config.audio.sample_rate_hz,
@@ -203,6 +208,8 @@ def evaluate_haspi_control_pair(
             target_azimuth = 0.0
             interferer_azimuth = float(interferer_side * separation_deg)
             for velocity in config.haspi_requirements.angular_velocities_deg_s:
+                mono_target, mono_interferer = control_speech(config, pair, separation_deg, velocity)
+                sample_count = min(len(mono_target), len(mono_interferer))
                 yaw = triangle_head_trajectory(
                     sample_count,
                     config.audio.sample_rate_hz,
@@ -292,6 +299,8 @@ def evaluate_haspi_control_pair(
                                 "interferer_side": interferer_side,
                                 "angular_velocity_deg_s": velocity,
                                 "control_delay_ms": delay_ms,
+                                "duration_s": sample_count / config.audio.sample_rate_hz,
+                                "complete_cycles": settings.complete_cycles,
                                 **profile_row,
                             }
                         )
@@ -317,7 +326,7 @@ def evaluate_haspi_separator_pair(
     sample_count = min(len(mono_target), len(mono_interferer))
     mono_target = mono_target[:sample_count]
     mono_interferer = mono_interferer[:sample_count]
-    hrir = HrirDatabase(
+    hrir = load_hrir(
         hrir_configuration.sofa_path,
         hrir_configuration.receiver_indices,
         config.audio.sample_rate_hz,
@@ -441,20 +450,17 @@ def _checkpoint_token(
 ) -> str:
     scientific_settings = {
         "kind": kind,
-        "system_requirements": config.system_requirements,
+        "inputs": scientific_payload(config, pair, hrir, kind),
         "profiles": config.haspi_requirements.profiles,
         "presentation_level_db_spl": config.haspi_requirements.presentation_level_db_spl,
-        "audiogram_csv": str(config.haspi_requirements.audiogram_csv),
-        "sdr_values": sdr_values,
+        "audiogram_csv": config.haspi_requirements.audiogram_csv,
+        "separations": config.haspi_requirements.source_separations_deg,
+        "delays": config.haspi_requirements.control_delays_ms if kind == "control" else (),
+        "velocities": config.haspi_requirements.angular_velocities_deg_s if kind == "control" else (),
+        "sdr_values": sdr_values if kind == "separator" else None,
+        "implementation": implementation("haspi_requirements", "metrics"),
     }
-    digest = hashlib.sha256(
-        (
-            f"v{CHECKPOINT_SCHEMA_VERSION}:{pair.pair_id}:{pair.target.path}:"
-            f"{pair.interferer.path}:{hrir.label}:{hrir.sofa_path}:"
-            f"{scientific_settings!r}:{config.attention.maximum_gain_db}:"
-            f"{config.audio.sample_rate_hz}:{config.spatial.positive_azimuth_direction}"
-        ).encode()
-    ).hexdigest()[:12]
+    digest = fingerprint(scientific_settings)[:16]
     return f"{kind}__{pair.pair_id}__{hrir.label.replace(':', '_')}__{digest}"
 
 
@@ -631,6 +637,7 @@ def run_haspi_requirements(
 ) -> tuple[Path, ...]:
     if not config.haspi_requirements.enabled:
         raise ValueError("haspi_requirements.enabled is false")
+    configure_cache(run_dir)
     if stage not in {"control", "separator", "all"}:
         raise ValueError("HASPI stage must be control, separator or all")
     if not config.haspi_requirements.audiogram_csv.is_file():
@@ -671,7 +678,7 @@ def run_haspi_requirements(
     progress = _ProgressBar(pending_calls, label=f"HASPI {stage}") if pending else None
 
     def record(kind: str, frame: pd.DataFrame, path: Path) -> None:
-        frame.to_csv(path, index=False)
+        atomic_csv(frame, path)
         parts[kind].append(frame)
         LOGGER.info("HASPI completed %s", path.stem)
 
@@ -744,6 +751,7 @@ def run_haspi_requirements(
         )
         pair_scores = _pair_average(trials, conditions)
         summary = _summarize(pair_scores, conditions, config)
+        write_comparison_groups(config, summary, metrics_dir / f"haspi_{kind}_comparison_groups.csv")
         summaries[kind] = summary
         for suffix, frame in (
             ("trials", trials),
