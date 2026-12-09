@@ -49,6 +49,7 @@ figures() {
   echo "$(date '+%F %T') figures written to $R/paper_figures_g20" | tee -a "$L"
 }
 
+stage "fig1 analytical envelope" sigma-envelope --config "$C" --run-dir "$R"
 stage "fig2 sigma grid" sigma-robustness --config "$C" --run-dir "$R" --workers "$W"
 stage "fig5/6 surface (head on target, analytical sigma)" sigma-robustness --config "$C" --study impairment_surface \
   --run-dir "$R/impairment_surface" --pair-selection-mode "$PAIR_MODE" --workers "$W"

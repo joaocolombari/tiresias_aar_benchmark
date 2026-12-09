@@ -467,59 +467,74 @@ HASPI_VARIANTS = (
 )
 
 
+# Distance from ORACLE0 of each variant: the variant's own gain of the output minus the
+# same gain of the ideal separator (raw: HASPI(y) - HASPI(y_ideal)).
+HASPI_ORACLE_DISTANCE = {
+    "haspi_gain_over_unprocessed_mean": ("haspi_gain_over_unprocessed_mean",
+                                         "ideal_haspi_gain_over_unprocessed_mean"),
+    "haspi_levelmatched_gain_over_unprocessed_mean": ("haspi_levelmatched_gain_over_unprocessed_mean",
+                                                      "ideal_haspi_levelmatched_gain_over_unprocessed_mean"),
+    "haspi_gain_over_amplified_unprocessed_mean": ("haspi_gain_over_amplified_unprocessed_mean",
+                                                   "ideal_haspi_gain_over_amplified_unprocessed_mean"),
+}
+
+
 def fig_haspi_degree_of_freedom(pairs: pd.DataFrame, x: str, x_label: str, x_order: list[float],
                                 x_tick, title: str) -> plt.Figure:
     """ΔHASPI against one separator degree of freedom, one curve per Bisgaard profile.
 
-    Panels: raw ΔHASPI vs UNPROC, level-control variants A (output scaled to the
-    unprocessed pooled level) and B (unprocessed scaled to the output level) when
-    present, and the raw distance from ORACLE0. Values averaged over the
-    evaluated separations (the largest between-separation SD is reported).
+    Top row: ΔHASPI vs UNPROC for each computed level-control variant (raw; A, output
+    scaled to the unprocessed pooled level; B, unprocessed scaled to the output level).
+    Bottom row (João, 09/12): the same variant's distance from ORACLE0, i.e. its gain
+    for the output minus its gain for the ideal separator (raw: HASPI(y) - HASPI(y_0)).
+    Values averaged over the evaluated separations (the largest between-separation SD
+    is reported).
     """
     # Variants not computed (e.g. A when haspi_requirements.level_variants omits it) are NaN.
     variants = [(column, label) for column, label in HASPI_VARIANTS
                 if column in pairs and pairs[column].notna().any()]
     columns = [column for column, _ in variants]
-    frame = pairs.assign(delta_vs_oracle0=-pairs["haspi_loss_vs_ideal_mean"])
+    if "ideal_haspi_gain_over_unprocessed_mean" not in pairs:
+        pairs = pairs.assign(ideal_haspi_gain_over_unprocessed_mean=(
+            pairs["haspi_gain_over_unprocessed_mean"] + pairs["haspi_loss_vs_ideal_mean"]))
+    oracle = {column: f"oracle__{column}" for column in columns}
+    frame = pairs.assign(**{oracle[c]: pairs[HASPI_ORACLE_DISTANCE[c][0]] - pairs[HASPI_ORACLE_DISTANCE[c][1]]
+                            for c in columns})
     extra = ["output_level_gain_db"] if "output_level_gain_db" in frame else []
-    metrics = [*columns, "delta_vs_oracle0", *extra]
+    shown = [*columns, *oracle.values()]
+    metrics = [*shown, *extra]
     dyads = _dyad_average(frame, ["audiogram", "source_separation_deg", x], metrics)
-    separations = sorted(dyads["source_separation_deg"].unique())
-    between = dyads.groupby(["audiogram", x, "source_separation_deg"])[[*columns, "delta_vs_oracle0"]].mean(
+    between = dyads.groupby(["audiogram", x, "source_separation_deg"])[shown].mean(
     ).groupby(["audiogram", x]).std()
     over_separation = dyads.groupby(["dyad", "audiogram", x], as_index=False)[metrics].mean()
     profiles = _audiogram_order(over_separation)
     palette = dict(zip(profiles, sns.color_palette("colorblind", len(profiles))))
     positions = {value: index for index, value in enumerate(x_order)}
     count = len(variants)
-    fig, axes = plt.subplots(1, count + 1, figsize=(4.3 * count + 5.0, 4.3), constrained_layout=True,
-                             gridspec_kw={"width_ratios": [1.0] * count + [1.25]})
+    fig, axes = plt.subplots(2, count, figsize=(4.6 * count + 0.6, 7.6), constrained_layout=True,
+                             sharex=True, squeeze=False)
     for index, (column, label) in enumerate(variants):
-        axis = axes[index]
-        _line_with_band(axis, over_separation, x, column, "audiogram", profiles, palette, positions)
-        axis.axhline(0.0, **ZERO_LINE)
-        axis.set_xticks(range(len(x_order)), [x_tick(v) for v in x_order])
-        axis.set_xlabel(x_label)
-        axis.set_title(f"({chr(97 + index)}) {label}", loc="left", fontsize=9.5)
-        if index > 0:
-            axis.sharey(axes[0])
-    axes[0].set_ylabel("ΔHASPI vs. UNPROC")
-    axes[0].legend(title=HASPI_PROFILE_NOTE, fontsize=7.5, title_fontsize=7.5, ncol=2)
-    pivot = over_separation.groupby(["audiogram", x])["delta_vs_oracle0"].mean().unstack(x)
-    pivot = pivot.reindex(index=profiles, columns=x_order)
-    pivot.columns = [x_tick(v) for v in pivot.columns]
-    norm = _negative_norm(pivot.to_numpy())
-    _heatmap(axes[-1], pivot, "rocket", norm)
-    fig.colorbar(ScalarMappable(norm=norm, cmap="rocket"), ax=axes[-1], shrink=0.85,
-                 label="raw ΔHASPI vs. ORACLE0 (mean over dyads)")
-    axes[-1].set_xlabel(x_label)
-    axes[-1].set_ylabel("Bisgaard profile")
-    axes[-1].set_title(f"({chr(97 + count)}) Distance from ORACLE0 (raw)", loc="left", fontsize=9.5)
+        for row, (value, prefix, short) in enumerate(((column, "vs. UNPROC", label),
+                                                      (oracle[column], "vs. ORACLE0", label.split(":")[0]))):
+            axis = axes[row, index]
+            _line_with_band(axis, over_separation, x, value, "audiogram", profiles, palette, positions)
+            axis.axhline(0.0, **ZERO_LINE)
+            axis.set_xticks(range(len(x_order)), [x_tick(v) for v in x_order])
+            letter = chr(97 + row * count + index)
+            axis.set_title(f"({letter}) {short}" if row == 0 else f"({letter}) {short}: distance from ORACLE0",
+                           loc="left", fontsize=9.5)
+            if index > 0:
+                axis.sharey(axes[row, 0])
+            if row == 1:
+                axis.set_xlabel(x_label)
+    axes[0, 0].set_ylabel("ΔHASPI vs. UNPROC")
+    axes[1, 0].set_ylabel("ΔHASPI vs. ORACLE0")
+    axes[0, 0].legend(title=HASPI_PROFILE_NOTE, fontsize=7.5, title_fontsize=7.5, ncol=2)
     worst = float(np.nanmax(between.to_numpy()))
     level = ""
     if extra:
         gains = over_separation["output_level_gain_db"]
-        level = f"; output level change −20log10 k: {gains.min():+.1f} to {gains.max():+.1f} dB"
+        level = f"\noutput level change −20log10 k: {gains.min():+.1f} to {gains.max():+.1f} dB"
     fig.suptitle(f"{title} | G = {FROZEN_GAIN_DB:g} dB | mean over angular separations "
                  f"(max SD across separations {worst:.3f}){level}", fontsize=10)
     return fig

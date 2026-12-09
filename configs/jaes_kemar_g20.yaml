@@ -199,7 +199,8 @@ impairment_surface:
   pair_selection_mode: speaker_disjoint
   evaluation_duration_s: 4.0
   # grid of 09/12 (João): coarser, smooth colour maps
-  source_separations_deg: [10, 20, 40, 60, 80, 100, 120, 140, 160, 180]
+  # 90 added (João, 09/12) for the 10/90/180 panels of figs. 3-5.
+  source_separations_deg: [10, 20, 40, 60, 80, 90, 100, 120, 140, 160, 180]
   # Head static on the target (alpha_A = 0), no angular mean (DECISOES_2026-12-09, sec. 2).
   head_angle_mode: target
   head_angle_step_deg: 20

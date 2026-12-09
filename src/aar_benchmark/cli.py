@@ -69,6 +69,13 @@ def _parser() -> argparse.ArgumentParser:
     run_separator.add_argument("--estimates-dir", required=True, type=Path)
     run_separator.add_argument("--overwrite", action="store_true")
 
+    envelope = subcommands.add_parser(
+        "sigma-envelope",
+        help="analytical ΔTIR envelope and sigma policy (Fig. 1 input; no audio, seconds)")
+    envelope.add_argument("--config", required=True, type=Path)
+    envelope.add_argument("--run-dir", required=True, type=Path)
+    envelope.add_argument("--log-file", type=Path)
+
     report = subcommands.add_parser("report", help="aggregate available run metrics")
     report.add_argument("--run-dir", required=True, type=Path)
 
@@ -357,6 +364,11 @@ def main(argv: list[str] | None = None) -> None:
                 args.overwrite,
             )
             print(path)
+        elif args.command == "sigma-envelope":
+            from .sigma_experiment import run_sigma_experiment
+
+            for path in run_sigma_experiment(load_config(args.config), args.run_dir.resolve()):
+                print(path)
         elif args.command == "report":
             print(build_report(args.run_dir.resolve()))
         elif args.command == "figures":
