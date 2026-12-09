@@ -302,6 +302,36 @@ def fig_separator_sdr(pairs: pd.DataFrame, highlighted: Iterable[float]) -> plt.
                                      _sdr_label, "Separator leakage tolerance (τ = 0, ∞ dB = ORACLE0)")
 
 
+# SDR grid (dB) of the separator-SDR stage (pilot_001) that Fig. 4 was first drawn
+# with; the surface-based Fig. 4 keeps this x axis so campaigns stay comparable.
+FIG4_SDR_GRID_DB = (0.0, 2.5, 5.0, 7.5, 10.0, 20.0, 30.0, 40.0, math.inf)
+
+
+def fig_separator_sdr_from_surface(surface_pairs: pd.DataFrame, highlighted: Iterable[float],
+                                   sdr_grid_db: Iterable[float] = FIG4_SDR_GRID_DB) -> plt.Figure:
+    """Fig. 4 from the impairment surface: its tau = 0 column at the analytical sigma and
+    the frozen gain G (the same cells as Fig. 5), restricted to the Fig. 4 SDR grid,
+    instead of a separate separator-SDR stage."""
+    frame = _surface_deltas(surface_pairs)
+    grid = np.array([float(v) for v in sdr_grid_db])
+    values = frame["separator_sdr_db"].to_numpy(float)
+    on_grid = np.isin(values, grid[np.isinf(grid)]) | np.isclose(
+        values[:, None], grid[np.isfinite(grid)][None, :]).any(axis=1)
+    frame = frame.loc[(frame["estimate_delay_ms"] == 0.0) & on_grid]
+    dyads = _dyad_average(frame, ["source_separation_deg", "separator_sdr_db"],
+                          ["delta_vs_unprocessed", "delta_vs_oracle0"])
+    chosen = _closest(dyads["source_separation_deg"], highlighted)
+    order = _sdr_order(dyads["separator_sdr_db"])
+    return _degree_of_freedom_figure(dyads, dyads, "separator_sdr_db", SDR, chosen, order, _sdr_label,
+                                     "Separator leakage tolerance (τ = 0, ∞ dB = ORACLE0, analytical σ, "
+                                     f"G = {FROZEN_GAIN_DB:g} dB)")
+
+
+def _surface_has_sdr_grid(surface_pairs: pd.DataFrame) -> bool:
+    at_zero = surface_pairs.loc[surface_pairs["estimate_delay_ms"] == 0.0, "separator_sdr_db"]
+    return at_zero.nunique() > 1
+
+
 def _has_sigma_star(frame: pd.DataFrame) -> bool:
     return "sigma_policy" in frame and (frame["sigma_policy"] == "sigma_star").any()
 
@@ -620,7 +650,8 @@ def build_paper_figures(run_dir: Path, destination: Path, *, sigma_run: Path | N
                         hrir: str | None = "KEMAR:ears", separations: tuple[float, ...] = (10.0, 90.0, 180.0),
                         fig2_delays_ms: tuple[float, ...] = (0.0, 5.0, 10.0),
                         formats: tuple[str, ...] = ("png", "pdf"),
-                        frozen_gain_db: float = FROZEN_GAIN_DB) -> list[Path]:
+                        frozen_gain_db: float = FROZEN_GAIN_DB,
+                        fig4_source: str = "surface") -> list[Path]:
     """Build the manuscript and supplementary figures from existing metric tables.
 
     ``run_dir`` holds the campaign stages (envelope, separator SDR, control
@@ -628,14 +659,20 @@ def build_paper_figures(run_dir: Path, destination: Path, *, sigma_run: Path | N
     sigma-robustness engine runs (absolute width grid x tau, tau x leakage at
     selected separations, tau at every separation); ``haspi_run`` holds the HASPI
     estimate-delay stage when it was run separately (defaults to ``run_dir``);
-    ``gain_run`` is the gain-ceiling sweep (G x tau x leakage).
+    ``gain_run`` is the gain-ceiling sweep (G x tau x leakage). ``fig4_source``:
+    "surface" (default) draws Fig. 4 from the tau = 0 column of ``surface_run``
+    and falls back to ``run_dir``'s separator-SDR stage when that is missing;
+    "separator_sdr" always uses the separator-SDR stage.
     """
+    if fig4_source not in {"surface", "separator_sdr"}:
+        raise ValueError(f"fig4_source must be 'surface' or 'separator_sdr', not {fig4_source!r}")
     global FROZEN_GAIN_DB
     previous_gain, FROZEN_GAIN_DB = FROZEN_GAIN_DB, float(frozen_gain_db)
     try:
         return _build_paper_figures(run_dir, destination, sigma_run=sigma_run, surface_run=surface_run,
                                     delay_run=delay_run, haspi_run=haspi_run, gain_run=gain_run, hrir=hrir,
-                                    separations=separations, fig2_delays_ms=fig2_delays_ms, formats=formats)
+                                    separations=separations, fig2_delays_ms=fig2_delays_ms, formats=formats,
+                                    fig4_source=fig4_source)
     finally:
         FROZEN_GAIN_DB = previous_gain
 
@@ -643,7 +680,8 @@ def build_paper_figures(run_dir: Path, destination: Path, *, sigma_run: Path | N
 def _build_paper_figures(run_dir: Path, destination: Path, *, sigma_run: Path | None,
                          surface_run: Path | None, delay_run: Path | None, haspi_run: Path | None,
                          gain_run: Path | None, hrir: str | None, separations: tuple[float, ...],
-                         fig2_delays_ms: tuple[float, ...], formats: tuple[str, ...]) -> list[Path]:
+                         fig2_delays_ms: tuple[float, ...], formats: tuple[str, ...],
+                         fig4_source: str = "surface") -> list[Path]:
     _style()
     destination.mkdir(parents=True, exist_ok=True)
     supplementary = destination / "supplementary"
@@ -662,18 +700,27 @@ def _build_paper_figures(run_dir: Path, destination: Path, *, sigma_run: Path | 
             outputs += _save(fig_sigma_policy_delay(_primary(pairs, hrir), fig2_delays_ms),
                              destination / "fig02_sigma_policy_delay", formats)
 
-    sdr_pairs = _read(metrics / "separator_sdr_pair_scores.csv")
-    if sdr_pairs is not None:
-        outputs += _save(fig_separator_sdr(_primary(sdr_pairs, hrir), separations),
-                         destination / "fig04_separator_sdr", formats)
-
+    surface = None
     if surface_run is not None:
         surface = _read(surface_run / "metrics" / "sigma_robustness_pair_scores.csv")
         if surface is not None:
             surface = _primary(surface, hrir)
-            selection = _read(surface_run / "metrics" / "sigma_star_selection.csv")
-            outputs += _save(fig_impairment_surface(surface, separations, selection),
-                             destination / "fig05_impairment_surface", formats)
+
+    # Fig. 4: by default the tau = 0 column of the impairment surface (frozen G);
+    # fig4_source="separator_sdr", or a surface without an SDR grid, reads the
+    # separate separator-SDR stage of run_dir (e.g. pilot_001) as before.
+    sdr_pairs = _read(metrics / "separator_sdr_pair_scores.csv")
+    if fig4_source == "surface" and surface is not None and _surface_has_sdr_grid(surface):
+        outputs += _save(fig_separator_sdr_from_surface(surface, separations),
+                         destination / "fig04_separator_sdr", formats)
+    elif sdr_pairs is not None:
+        outputs += _save(fig_separator_sdr(_primary(sdr_pairs, hrir), separations),
+                         destination / "fig04_separator_sdr", formats)
+
+    if surface_run is not None and surface is not None:
+        selection = _read(surface_run / "metrics" / "sigma_star_selection.csv")
+        outputs += _save(fig_impairment_surface(surface, separations, selection),
+                         destination / "fig05_impairment_surface", formats)
     delay_source = delay_run or surface_run
     if delay_source is not None:
         delays = _read(delay_source / "metrics" / "sigma_robustness_pair_scores.csv")

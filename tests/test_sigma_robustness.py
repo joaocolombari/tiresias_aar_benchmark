@@ -202,8 +202,25 @@ def test_paper_figures_from_engine_runs(tmp_path, monkeypatch):
     trials = pd.read_csv(run_dir / "metrics" / "sigma_robustness_trials.csv")
     assert {4.0, 8.0, 16.0} <= set(trials.sigma_deg.round(6))
     assert mbstoi_call_count(config) == len(trials) + len(trials.groupby(["head_yaw_deg", "interferer_side"]))
-    assert {"fig02_sigma_policy_delay.png", "fig05_impairment_surface.png", "fig06_estimate_delay.png",
-            "figS_analytical_width_curves.png"} <= names
+    assert {"fig02_sigma_policy_delay.png", "fig04_separator_sdr.png", "fig05_impairment_surface.png",
+            "fig06_estimate_delay.png", "figS_analytical_width_curves.png"} <= names
+    # Fig. 4 from the surface keeps the pilot SDR grid (off-grid surface SDRs are dropped).
+    from aar_benchmark import paper_figures
+    monkeypatch.setattr(paper_figures, "FROZEN_GAIN_DB", 10.0)
+    surface_pairs = pd.read_csv(run_dir / "metrics" / "sigma_robustness_pair_scores.csv")
+    extra = surface_pairs.loc[np.isclose(surface_pairs.separator_sdr_db, 10.0)].assign(separator_sdr_db=12.5)
+    figure = paper_figures.fig_separator_sdr_from_surface(pd.concat([surface_pairs, extra]), (30.0,))
+    labels = [tick.get_text() for tick in figure.axes[0].get_xticklabels()]
+    assert "12.5" not in labels and len(labels) == 2
+    # Fig. 4 from the surface needs no separator-SDR stage; the old source is opt-in.
+    assert not (run_dir / "metrics" / "separator_sdr_pair_scores.csv").exists()
+    legacy = build_paper_figures(run_dir, tmp_path / "legacy", surface_run=run_dir, hrir=hrir.label,
+                                 separations=(30.0,), formats=("png",), frozen_gain_db=10.0,
+                                 fig4_source="separator_sdr")
+    assert "fig04_separator_sdr.png" not in {path.name for path in legacy}
+    with pytest.raises(ValueError, match="fig4_source"):
+        build_paper_figures(run_dir, tmp_path / "bad", surface_run=run_dir, hrir=hrir.label,
+                            formats=("png",), frozen_gain_db=10.0, fig4_source="pilot")
 
 
 def test_paper_gain_ceiling_figure(tmp_path, monkeypatch):

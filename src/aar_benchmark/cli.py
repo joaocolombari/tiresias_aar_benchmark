@@ -154,6 +154,9 @@ def _parser() -> argparse.ArgumentParser:
     paper_parser.add_argument("--fig2-delays", nargs="+", type=float, default=[0.0, 5.0, 10.0])
     paper_parser.add_argument("--frozen-gain-db", type=float, default=20.0,
                               help="gain ceiling G of the fixed-gain figures (2, 5, 6, 7, 8)")
+    paper_parser.add_argument("--fig4-source", choices=["surface", "separator_sdr"], default="surface",
+                              help="Fig. 4 from the tau = 0 column of --surface-run (default) or from the "
+                                   "separator-SDR stage of --run-dir (e.g. pilot_001)")
     paper_parser.add_argument("--output", required=True, type=Path)
     paper_parser.add_argument("--formats", nargs="+", default=["png", "pdf"])
 
@@ -431,7 +434,7 @@ def main(argv: list[str] | None = None) -> None:
                 gain_run=args.gain_run.resolve() if args.gain_run else None,
                 hrir=args.hrir, separations=tuple(args.separations),
                 fig2_delays_ms=tuple(args.fig2_delays), formats=tuple(args.formats),
-                frozen_gain_db=args.frozen_gain_db)
+                frozen_gain_db=args.frozen_gain_db, fig4_source=args.fig4_source)
             print(json.dumps([str(p) for p in paths], indent=2))
         elif args.command == "hrir-preflight":
             from .hrir_preflight import inspect_sofa, preflight
