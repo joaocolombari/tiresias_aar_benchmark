@@ -174,14 +174,20 @@ def fig_sigma_envelope(envelope: pd.DataFrame, separations: Iterable[float]) -> 
     fig, axes = plt.subplots(1, len(chosen), figsize=(3.7 * len(chosen) + 0.9, 3.3), sharey=True,
                              constrained_layout=True)
     axes = np.atleast_1d(axes)
+    # y range from the data (+-G for a gain ceiling G): +-10.5 dB clipped the G = 20 dB curves.
+    limit = float(np.ceil(np.nanmax(np.abs(envelope["delta_tir_db"])))) + 0.5
     for index, (axis, separation) in enumerate(zip(axes, chosen)):
         subset = envelope.loc[np.isclose(envelope["source_separation_deg"], separation)]
         for sigma, curve in subset.groupby("sigma_deg", sort=True):
             ordered = curve.sort_values("head_yaw_deg")
             axis.plot(ordered["head_yaw_deg"], ordered["delta_tir_db"], color=cmap(norm(float(sigma))),
                       linewidth=1.0, alpha=0.9)
-        for azimuth, color, name, ha, dx in ((-separation / 2, "#0072B2", "Target", "right", -4),
-                                             (separation / 2, "#D55E00", "Interferer", "left", 4)):
+        # Labels on the inner side of each source line when it sits at the +-90 deg edge.
+        inner = separation / 2 >= 85.0
+        for azimuth, color, name, ha, dx in ((-separation / 2, "#0072B2", "Target",
+                                              "left" if inner else "right", 4 if inner else -4),
+                                             (separation / 2, "#D55E00", "Interferer",
+                                              "right" if inner else "left", -4 if inner else 4)):
             axis.axvline(azimuth, color=color, linewidth=1.0, linestyle="--")
             axis.annotate(name, xy=(azimuth, 1.0), xycoords=("data", "axes fraction"), xytext=(dx, -3),
                           textcoords="offset points", ha=ha, va="top", color=color, fontsize=8)
@@ -189,7 +195,7 @@ def fig_sigma_envelope(envelope: pd.DataFrame, separations: Iterable[float]) -> 
         axis.set_title(f"({chr(97 + index)}) {separation:g} deg", loc="left")
         axis.set_xlim(-90.0, 90.0)
         axis.set_xticks([-90, -60, -30, 0, 30, 60, 90])
-        axis.set_ylim(-10.5, 10.5)
+        axis.set_ylim(-limit, limit)
         axis.set_xlabel("Head orientation (deg)")
     axes[0].set_ylabel("ΔTIR vs. UNPROC (dB)")
     fig.colorbar(ScalarMappable(norm=norm, cmap=cmap), ax=axes.tolist(), shrink=0.85, pad=0.02,
