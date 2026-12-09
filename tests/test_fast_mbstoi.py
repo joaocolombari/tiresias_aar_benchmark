@@ -68,3 +68,19 @@ def test_fast_haspi_matches_clarity_with_cached_reference():
 def importlib_reload(module):
     import importlib
     return importlib.reload(module)
+
+
+def test_numba_ec_kernel_matches_numpy_path(monkeypatch):
+    """The compiled EC search gives exactly the broadcast-numpy result."""
+    from aar_benchmark import fast_mbstoi_ec
+
+    if fast_mbstoi_ec._EC_KERNEL is None:
+        pytest.skip("numba not installed")
+    rng = np.random.default_rng(11)
+    rate = 10000
+    clean = rng.normal(size=(2 * rate, 2))
+    noisy = clean + 0.7 * rng.normal(size=clean.shape)
+    args = (clean[:, 0], clean[:, 1], noisy[:, 0], noisy[:, 1], rate, 1)
+    compiled = fast_mbstoi_ec.mbstoi_fast(*args)
+    monkeypatch.setattr(fast_mbstoi_ec, "_EC_KERNEL", None)
+    assert fast_mbstoi_ec.mbstoi_fast(*args) == compiled

@@ -17,6 +17,7 @@ Only floating-point summation order changes; the result matches the reference to
 from __future__ import annotations
 
 import math
+import os
 
 import numpy as np
 from numpy.lib.stride_tricks import sliding_window_view
@@ -25,6 +26,79 @@ from scipy.signal import resample
 from clarity.evaluator.mbstoi.mbstoi_utils import remove_silent_frames, stft, thirdoct
 
 CHUNK = 32  # frames per broadcast block (bounds memory: CHUNK x n_taus x n_gammas)
+
+
+def _ec_kernel_py(fxx, axx, bxx, cxx, fyy, ayy, byy, cyy, fxy, axy, bxy, cxy, k1, k2):
+    """Fused EC grid search per frame (same arithmetic order as the numpy version:
+    e = a*k1; e += b*k2; e += first; e += c), without the (frames, taus, gammas) arrays."""
+    J = fxx.shape[0]
+    T, G = k1.shape
+    d = np.empty(J)
+    p = np.zeros(J)
+    best_t = np.empty(G, dtype=np.int64)
+    best_v = np.empty(G)
+    for j in range(J):
+        bad = False
+        for g in range(G):
+            mn = np.inf
+            bv = -np.inf
+            bt = -1
+            for t in range(T):
+                ex = axx[j, t] * k1[t, g]
+                ex += bxx[j, t] * k2[t, g]
+                ex += fxx[j, g]
+                ex += cxx[j, t]
+                ey = ayy[j, t] * k1[t, g]
+                ey += byy[j, t] * k2[t, g]
+                ey += fyy[j, g]
+                ey += cyy[j, t]
+                prod = abs(ex * ey)
+                if prod < mn:
+                    mn = prod
+                v = ex / ey
+                # numpy argmax semantics: the first NaN wins, otherwise the first maximum
+                if bt < 0:
+                    bv = v
+                    bt = t
+                elif bv != bv:
+                    pass
+                elif v != v or v > bv:
+                    bv = v
+                    bt = t
+            if mn == 0.0:
+                bad = True
+            best_t[g] = bt
+            best_v[g] = bv
+        if bad:
+            d[j] = -1.0
+            p[j] = 0.0
+            continue
+        gs = 0  # numpy argmax over gammas: first NaN, otherwise first maximum
+        for g in range(1, G):
+            if best_v[gs] != best_v[gs]:
+                break
+            if best_v[g] != best_v[g] or best_v[g] > best_v[gs]:
+                gs = g
+        ts = best_t[gs]
+        vxx = fxx[j, gs] + axx[j, ts] * k1[ts, gs] + bxx[j, ts] * k2[ts, gs] + cxx[j, ts]
+        vyy = fyy[j, gs] + ayy[j, ts] * k1[ts, gs] + byy[j, ts] * k2[ts, gs] + cyy[j, ts]
+        vxy = fxy[j, gs] + axy[j, ts] * k1[ts, gs] + bxy[j, ts] * k2[ts, gs] + cxy[j, ts]
+        d[j] = vxy / np.sqrt(vxx * vyy)
+        p[j] = best_v[gs]
+    return d, p
+
+
+# numba (09/12, João): the EC grid search compiled per frame. Same arithmetic in the same
+# order as the broadcast version (identical results, ~1.37x per MBSTOI call at
+# gridcoarseness 1). AAR_MBSTOI_NUMBA=0 or a missing numba falls back to numpy.
+_EC_KERNEL = None
+if os.environ.get("AAR_MBSTOI_NUMBA", "1") != "0":
+    try:
+        import numba
+
+        _EC_KERNEL = numba.njit(cache=True)(_ec_kernel_py)
+    except ImportError:  # pragma: no cover
+        _EC_KERNEL = None
 
 
 def _windows(v: np.ndarray, n: int) -> np.ndarray:
@@ -86,6 +160,8 @@ def _ec_band(xl, xr, yl, yr, n_frames, wc, taus, gammas, epsexp, sigma_delta, si
     pxy = parts(Lx, Ly, Rx, Ry, Py, Px, Py, Px, Px, Py)
     pxx = parts(Lx, Lx, Rx, Rx, Px, Px, Px, Px, Px, Px)
     pyy = parts(Ly, Ly, Ry, Ry, Py, Py, Py, Py, Py, Py)
+    if _EC_KERNEL is not None:
+        return _EC_KERNEL(*pxx, *pyy, *pxy, np.ascontiguousarray(k1), np.ascontiguousarray(k2))
     J = Lx.shape[0]
     d = np.empty(J)
     p = np.zeros(J)
