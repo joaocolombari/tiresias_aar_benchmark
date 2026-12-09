@@ -58,6 +58,12 @@ stage "fig8 MBSTOI gain sweep" sigma-robustness --config "$C" --study gain_sweep
 figures
 stage "fig7 HASPI leakage" haspi-requirements --config "$C" --run-dir "$R" --stage separator --workers "$W"
 figures
+# Supplementary control path (orientation delay x angular velocity; not HASPI x tau).
+# --stage coarse: control path + coarse leakage grid; the fine leakage refinement is
+# superseded by the impairment surface (figs. 3-5) and fails on its 9-value SDR grid.
+stage "SM control path MBSTOI" system-requirements --config "$C" --run-dir "$R" --stage coarse --workers "$W"
+stage "SM control delay HASPI" haspi-requirements --config "$C" --run-dir "$R" --stage control --workers "$W"
+figures
 if [ "$WITH_HASPI_TAU" = "1" ]; then
   stage "fig8 HASPI row" haspi-requirements --config "$C" --run-dir "$R" --stage gain_sweep --workers "$W"
   stage "fig7b HASPI x tau (optional)" haspi-requirements --config "$C" --run-dir "$R" --stage estimate_delay --workers "$W"

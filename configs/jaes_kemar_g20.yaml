@@ -121,7 +121,9 @@ system_requirements:
   speech_styles: [regular]
   pairs_per_style: 3
   evaluation_duration_s: 4.0
-  source_separations_deg: [10, 20, 30, 40, 50, 60, 70, 80, 90, 100, 110, 120, 130, 140, 150, 160, 170, 180]
+  # 09/12 (João): coarse grid as the surface (control-path supplementary figures),
+  # plus 30 deg because the HASPI separations (30, 60, 90, 120, 180) must be a subset.
+  source_separations_deg: [10, 20, 30, 40, 60, 80, 90, 100, 120, 140, 160, 180]
   sigma_policy: analytical_circular
   # false = pilot_001 protocol (its HASPI/control tables are reused); with all
   # seven styles only two local EARS speakers have sentences long enough for
