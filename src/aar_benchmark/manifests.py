@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import json
 from dataclasses import replace
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 from .models import BenchmarkConfig, SpeechItem
 from .provenance import atomic_text, file_digest, fingerprint
@@ -67,9 +67,12 @@ def read_frozen(config: BenchmarkConfig) -> dict:
 
 
 def _load_item(config: BenchmarkConfig, record: dict) -> SpeechItem:
-    path = (config.ears_root / record["path"]).resolve()
-    if not path.is_relative_to(config.ears_root.resolve()):
+    # Lexical check: corpus speakers may be links (e.g. Windows junctions to another
+    # drive), so the resolved file need not lie under the resolved corpus root.
+    relative = PurePosixPath(record["path"])
+    if relative.is_absolute() or ".." in relative.parts or ":" in record["path"]:
         raise ValueError("Frozen manifest path escapes corpus root.")
+    path = config.ears_root / Path(*relative.parts)
     if file_digest(path) != record["sha256"]:
         raise ValueError(f"Frozen speech content changed: {record['path']}")
     return SpeechItem(record["item_id"], record["speaker_id"], record["split"], path)

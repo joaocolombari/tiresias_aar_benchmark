@@ -6,6 +6,8 @@ import pytest
 
 from aar_benchmark.config import load_config
 from aar_benchmark.haspi_requirements import _system_pairs
+from aar_benchmark.manifests import _load_item
+from aar_benchmark.provenance import file_digest
 from aar_benchmark.sigma_intelligibility import select_ears_style_pairs
 from aar_benchmark.sigma_robustness import robustness_pairs
 
@@ -59,3 +61,21 @@ def test_frozen_dyad_03_equals_unfrozen_selection():
     assert frozen["dyad_03"].target.path.resolve() == unfrozen["dyad_03"].target.path.resolve()
     assert frozen["dyad_03"].interferer.path.resolve() == unfrozen["dyad_03"].interferer.path.resolve()
     assert frozen["dyad_03"].target.item_id == unfrozen["dyad_03"].target.item_id
+
+
+def test_frozen_items_accept_linked_speakers_and_reject_escapes(tmp_path):
+    """Per-speaker links (server junctions to another drive) are inside the corpus."""
+    elsewhere = tmp_path / "elsewhere" / "p100"
+    elsewhere.mkdir(parents=True)
+    (elsewhere / "sentences_24_regular.wav").write_bytes(b"RIFF")
+    corpus = tmp_path / "EARS"
+    corpus.mkdir()
+    (corpus / "p100").symlink_to(elsewhere, target_is_directory=True)
+    config = replace(_config("jaes_kemar_g20.yaml"), ears_root=corpus)
+    record = {"item_id": "x", "speaker_id": "p100", "split": "validation",
+              "path": "p100/sentences_24_regular.wav",
+              "sha256": file_digest(elsewhere / "sentences_24_regular.wav")}
+    assert _load_item(config, record).path == corpus / "p100" / "sentences_24_regular.wav"
+    for bad in ("../elsewhere/p100/sentences_24_regular.wav", "/etc/passwd", "C:/x.wav"):
+        with pytest.raises(ValueError, match="escapes"):
+            _load_item(config, {**record, "path": bad})
