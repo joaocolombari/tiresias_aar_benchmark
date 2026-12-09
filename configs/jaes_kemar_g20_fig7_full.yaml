@@ -42,6 +42,9 @@ audio:
   source_rms_dbfs: -26.0
 
 speech:
+  # Frozen dyads/sentences of outputs/jaes_kemar_local_001 (see docs/jaes/G20_RUNBOOK.md);
+  # pairs come from this file whatever complete_cycles or other selection flags say.
+  frozen_manifest: manifests/jaes_kemar_local001_speech.json
   speakers:
     train: 2
     validation: 2

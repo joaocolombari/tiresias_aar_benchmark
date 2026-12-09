@@ -99,3 +99,70 @@ uses `PAIR_MODE=reuse_sigma_validation` (no test speakers):
 cd ~/developer/tiresias_aar_workspace/tiresias_aar_benchmark
 nohup caffeinate -i bash scripts/run_g20_campaign.sh > outputs/logs/jaes_kemar_g20_001.stdout 2>&1 &
 ```
+
+## Frozen speech manifest (2026-12-09)
+
+**Why.** Commit 53d5c27 (2026-12-08 18:28) set `system_requirements.complete_cycles:
+false` so that the seven-style HASPI stages could select dyads. That flag is also
+read by `select_ears_style_pairs` (it drops sentences shorter than the longest
+complete-cycle duration), so it silently changed the *sentences* of the MBSTOI
+stages too. Same six speakers, same dyads, but:
+
+| dyad | `jaes_kemar_local_001` MBSTOI (cc true) | `jaes_kemar_g20_001` and local_001 HASPI stages (cc false) |
+|---|---|---|
+| dyad_01 | p103 s23 / p102 **s01** | p103 s23 / p102 **s16** |
+| dyad_02 | p101 **s02** / p002 **s23** | p101 **s20** / p002 **s02** |
+| dyad_03 | p100 s24 / p001 s20 | identical |
+
+(regular style, target / interferer). With 3 dyads this changed the between-dyad
+SD (e.g. G = 10 dB, τ = 40 ms: 0.029 → ~0.075).
+
+**Now.** `configs/manifests/jaes_kemar_local001_speech.json` freezes the dyads of
+`jaes_kemar_local_001`: regular style as its MBSTOI stages used it (complete_cycles
+true), the other six styles as its HASPI stages used them (complete_cycles false).
+Paths are relative to `paths.ears_root`, each file has its SHA-256 (loading fails
+if a file changed). `jaes_kemar.yaml`, `jaes_kemar_g20.yaml` and
+`jaes_kemar_g20_fig7_full.yaml` set `speech.frozen_manifest` to it; with a frozen
+manifest `select_ears_style_pairs` returns the manifest pairs before any
+selection flag is read, so `complete_cycles` can no longer change them
+(`tests/test_frozen_speech.py`). The manifest is regenerated (file lists and
+hashes only) with
+`PYTHONPATH=src python scripts/freeze_local001_manifest.py --config configs/jaes_kemar_g20.yaml --output <new.json>`.
+
+The manifest holds validation dyads only: run the impairment surface with
+`--pair-selection-mode reuse_sigma_validation` (as `scripts/run_g20_campaign.sh`
+does); `speaker_disjoint` would ask for test dyads that the manifest does not have.
+
+**Existing runs.** `outputs/jaes_kemar_g20_001` (and the server's
+`jaes_kemar_g20_fig7_full`, launched from 6c32681) used the cc-false sentences
+for dyads 01/02 of the regular style; keep them, do not mix them with frozen-manifest
+runs. Metric cells are keyed by signal content, so a rerun in the same run
+directory reuses every cell of dyad_03 (and of the six non-regular styles, which
+did not change) and recomputes dyads 01/02 of the regular style. A rerun in
+`outputs/jaes_kemar_local_001` reuses its G = 10 dB MBSTOI cells.
+
+**Rerun G = 20 dB with the frozen manifest** (new run directory, so the old one
+stays intact; seeding it with a copy of the old `checkpoints/metric_cells` reuses
+the dyad_03 cells):
+
+```bash
+# Mac (repository root)
+R=outputs/jaes_kemar_g20_002
+mkdir -p $R/checkpoints && cp -R outputs/jaes_kemar_g20_001/checkpoints/metric_cells $R/checkpoints/  # optional cache seed
+R=$R WITH_HASPI_TAU=0 nohup caffeinate -i bash scripts/run_g20_campaign.sh > outputs/logs/jaes_kemar_g20_002.stdout 2>&1 &
+```
+
+```powershell
+# Windows server (repository root, venv active)
+$R = "outputs/jaes_kemar_g20_002"; $C = "configs/jaes_kemar_g20.yaml"; $W = 16
+python -m aar_benchmark sigma-robustness --config $C --run-dir $R --workers $W --log-file "$R/g20.log"
+python -m aar_benchmark sigma-robustness --config $C --study impairment_surface --run-dir "$R/impairment_surface" --sigma-star-run $R --pair-selection-mode reuse_sigma_validation --workers $W --log-file "$R/g20.log"
+python -m aar_benchmark sigma-robustness --config $C --study gain_sweep --run-dir "$R/gain_sweep" --workers $W --log-file "$R/g20.log"
+python -m aar_benchmark haspi-requirements --config $C --run-dir $R --stage gain_sweep --workers $W --log-file "$R/g20.log"
+python -m aar_benchmark haspi-requirements --config $C --run-dir $R --stage separator --workers $W --log-file "$R/g20.log"
+python -m aar_benchmark paper-figures --run-dir $R --sigma-run $R --surface-run "$R/impairment_surface" --gain-run "$R/gain_sweep" --frozen-gain-db 20 --output "$R/paper_figures_g20"
+```
+
+On the server, the full-grid Fig. 7 uses `configs/jaes_kemar_g20_fig7_full.yaml`
+(also frozen now) with its own run directory; check `git log -1` there is at
+or after the commit that added this section before starting.
