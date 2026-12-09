@@ -271,24 +271,35 @@ def fig_sigma_policy_delay(sigma_pairs: pd.DataFrame, delays_ms: Iterable[float]
 
 
 def fig_analytical_width_curves() -> plt.Figure:
-    """Supplementary: closed-form ΔTIR against σ/Δ (former Fig. 3a)."""
+    """Supplementary: closed-form ΔTIR against σ/Δ (former Fig. 3a).
+
+    Styled as the paper figures (João, 09/12): viridis by separation as figs. 3-5,
+    frameless legend outside the curves, labelled analytical optimum, suptitle.
+    """
     ratios = np.linspace(0.05, 0.8, 500)
-    palette = sns.color_palette("colorblind", 4)
-    fig, axis = plt.subplots(figsize=(5.4, 3.6), constrained_layout=True)
+    separations = ("10–120", 140.0, 160.0, 180.0)
+    palette = sns.color_palette("viridis", len(separations))
+    fig, axis = plt.subplots(figsize=(7.6, 4.2), constrained_layout=True)
     axis.plot(ratios, analytical_angular_mean_delta_tir_db(ratios), color=palette[0], linewidth=2.2,
               label="10–120 deg")
-    for color, separation in zip(palette[1:], (140.0, 160.0, 180.0)):
+    for color, separation in zip(palette[1:], separations[1:]):
         values = analytical_circular_angular_mean_delta_tir_db(ratios * separation, separation)
         optimum = analytical_optimal_sigma_deg(separation) / separation
         axis.plot(ratios, values, color=color, linewidth=1.8, label=f"{separation:g} deg")
         axis.scatter([optimum], [analytical_circular_angular_mean_delta_tir_db(optimum * separation, separation)],
-                     color=color, s=30, zorder=5)
+                     color=color, s=36, zorder=5, edgecolor="white", linewidth=0.8)
     axis.axvline(ANALYTICAL_SIGMA_RATIO, **ZERO_LINE)
+    axis.annotate(f"σ/Δ = {ANALYTICAL_SIGMA_RATIO:.2f} (analytical optimum, Δ ≤ 120 deg)",
+                  xy=(ANALYTICAL_SIGMA_RATIO, 0.04), xycoords=("data", "axes fraction"),
+                  xytext=(6, 0), textcoords="offset points", fontsize=8, color="0.3", va="bottom")
     axis.set_xlabel("Normalized width σ/Δ")
     axis.set_ylabel("Angular-mean ΔTIR vs. UNPROC (dB)")
     axis.set_xlim(0.05, 0.8)
-    axis.legend(title=SEPARATION)
-    axis.set_title("Analytical controller optimum", loc="left")
+    axis.legend(title=SEPARATION, fontsize=8, title_fontsize=8, frameon=False,
+                loc="upper left", bbox_to_anchor=(1.01, 1.0))
+    axis.set_title("(a) Closed-form angular-mean ΔTIR; dots: optimum per separation", loc="left",
+                   fontsize=9.5)
+    fig.suptitle("Analytical controller optimum (attention width)", fontsize=11)
     return fig
 
 
