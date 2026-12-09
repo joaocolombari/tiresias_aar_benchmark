@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import contextlib
 import csv
+import importlib
 import math
 import logging
 from pathlib import Path
@@ -92,6 +94,64 @@ def haspi_score(
     finally:
         np.random.set_state(random_state)
     return float(score)
+
+
+FIXED_ALIGNMENT_RANGE_MS = 1
+
+
+@contextlib.contextmanager
+def _haspi_alignment_fixed():
+    """Disable HASPI's two delay alignments for the duration of one call.
+
+    ``eb.input_align`` keeps its silence trimming but applies no shift (zero bulk
+    delay, the direct-path clock; its 2 ms back-off is otherwise undone by the
+    per-channel realignment), and ``eb.envelope_align`` (per channel) searches
+    +/-1 ms instead of +/-100 ms, so a delay between reference and output reaches
+    the auditory model. Both are restored afterwards.
+    """
+    eb = importlib.import_module("clarity.evaluator.haspi.eb")
+    original_input, original_envelope = eb.input_align, eb.envelope_align
+
+    def input_align_zero_lag(reference, processed):
+        # No shift at all: the standard 2 ms back-off only exists because
+        # envelope_align later removes it per channel.
+        processed_n = len(processed)
+        reference_abs = np.abs(reference)
+        above = np.where(reference_abs > 0.001 * np.max(reference_abs))[0]
+        start, end = above[0], min(above[-1], processed_n)
+        return reference[start:end + 1], processed[start:end + 1]
+
+    eb.input_align = input_align_zero_lag
+    # Per-channel realignment limited to +/-1 ms: it still absorbs the group-delay
+    # difference between the normal and impaired cochlear filters (without it,
+    # HASPI drops even at tau = 0 for hearing-loss profiles), but no longer
+    # searches +/-100 ms for the delayed copy.
+    eb.envelope_align = lambda reference, output, *args, **kwargs: original_envelope(
+        reference, output, kwargs.get("freq_sample", 24000), FIXED_ALIGNMENT_RANGE_MS)
+    try:
+        yield
+    finally:
+        eb.input_align, eb.envelope_align = original_input, original_envelope
+
+
+@cached_metric
+def haspi_score_fixed_alignment(
+    clean: np.ndarray,
+    degraded: np.ndarray,
+    sample_rate_hz: int,
+    audiogram_frequencies_hz: np.ndarray,
+    audiogram_levels_db_hl: np.ndarray,
+    level1_db_spl: float,
+    random_seed: int,
+) -> float:
+    """HASPI v2 with both delay alignments disabled (variant for delay sensitivity).
+
+    Not the calibrated HASPI: report as "HASPI with alignment fixed to the direct path".
+    """
+    unwrapped = haspi_score.__wrapped__
+    with _haspi_alignment_fixed():
+        return float(unwrapped(clean, degraded, sample_rate_hz, audiogram_frequencies_hz,
+                               audiogram_levels_db_hl, level1_db_spl, random_seed))
 
 
 def haspi_ear_scores(
