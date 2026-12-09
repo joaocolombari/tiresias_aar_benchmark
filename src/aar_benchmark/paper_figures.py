@@ -520,7 +520,7 @@ def fig_haspi_degree_of_freedom(pairs: pd.DataFrame, x: str, x_label: str, x_ord
     if extra:
         gains = over_separation["output_level_gain_db"]
         level = f"; output level change −20log10 k: {gains.min():+.1f} to {gains.max():+.1f} dB"
-    fig.suptitle(f"{title} | G = {FROZEN_GAIN_DB:g} dB | mean over {', '.join(f'{v:g}' for v in separations)} deg "
+    fig.suptitle(f"{title} | G = {FROZEN_GAIN_DB:g} dB | mean over angular separations "
                  f"(max SD across separations {worst:.3f}){level}", fontsize=10)
     return fig
 
