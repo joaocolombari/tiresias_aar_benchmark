@@ -43,11 +43,12 @@ audio:
   source_rms_dbfs: -26.0
 
 speech:
-  # Frozen dyads/sentences of outputs/jaes_kemar_local_001 (see docs/jaes/G20_RUNBOOK.md);
-  # pairs come from this file whatever complete_cycles or other selection flags say.
-  # dyad_01 replaced (p103/p102 -> p098/p097; DECISOES_2026-12-09 sec. 7) by
-  # scripts/replace_manifest_dyad.py; dyad_02/03 identical to jaes_kemar_local001_speech.json.
-  frozen_manifest: manifests/jaes_kemar_g20_speech.json
+  # 09/12 (João): Brian's batch-1 validation scenes (p096-p097, p098-p099, p100-p101,
+  # target = speaker_A), regular style, each item on Brian's 6 s excerpt evaluated from
+  # its first sample (option B); built by scripts/build_brian_scene_manifest.py.
+  # Pairs come from this file whatever complete_cycles or other selection flags say.
+  # Previous manifest (p098/p097 + local_001 dyad_02/03): manifests/jaes_kemar_g20_speech.json.
+  frozen_manifest: manifests/jaes_kemar_g20_brian_batch1_speech.json
   speakers:
     train: 2
     validation: 2

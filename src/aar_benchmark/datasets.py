@@ -102,14 +102,21 @@ def load_speech_segment(
     return _speech_segment(
         str(item.path.resolve()), file_digest(item.path), item.item_id, config.seed,
         config.audio.sample_rate_hz, duration_s or config.audio.segment_duration_s,
-        config.audio.source_rms_dbfs, duration_s is not None).copy()
+        config.audio.source_rms_dbfs, duration_s is not None,
+        item.window_start_frame, item.window_frames).copy()
 
 
 @lru_cache(maxsize=16)
 def _speech_segment(path: str, digest: str, item_id: str, seed: int, sample_rate: int,
-                    duration: float, rms_dbfs: float, strict: bool) -> np.ndarray:
+                    duration: float, rms_dbfs: float, strict: bool,
+                    window_start: int | None = None, window_frames: int | None = None) -> np.ndarray:
     audio, source_rate = sf.read(path, always_2d=True, dtype="float64")
     mono = np.mean(audio, axis=1)
+    if window_start is not None:
+        # Fixed excerpt (option B, 09/12): same samples as the separator scenes.
+        if window_frames is None or window_start < 0 or window_start + window_frames > len(mono):
+            raise ValueError(f"speech window outside the file: {Path(path).name}")
+        mono = mono[window_start : window_start + window_frames]
     if source_rate != sample_rate:
         divisor = np.gcd(source_rate, sample_rate)
         mono = resample_poly(
@@ -124,7 +131,13 @@ def _speech_segment(path: str, digest: str, item_id: str, seed: int, sample_rate
             f"need {required / sample_rate:g}s, have {len(mono) / sample_rate:g}s. "
             "Select longer recordings; speech is never looped or padded for this experiment."
         )
-    offset = _stable_offset(item_id, len(mono), required, seed)
+    if window_start is not None:
+        if len(mono) < required:
+            raise ValueError(f"speech window shorter than the segment: {Path(path).name} "
+                             f"({len(mono) / sample_rate:g} s < {required / sample_rate:g} s)")
+        offset = 0
+    else:
+        offset = _stable_offset(item_id, len(mono), required, seed)
     segment = mono[offset : offset + required]
     if len(segment) < required:
         segment = np.pad(segment, (0, required - len(segment)))

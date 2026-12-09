@@ -266,6 +266,12 @@ class SpeechItem:
     speaker_id: str
     split: str
     path: Path
+    # Optional fixed source window (frames at the file's own rate), e.g. the 6 s
+    # excerpt of Brian's scene manifest (start_frame_48k, frames_48k). When set, the
+    # excerpt is cut first, resampled, and the evaluated segment starts at its first
+    # sample (no seeded offset); None keeps the seeded offset over the whole file.
+    window_start_frame: int | None = None
+    window_frames: int | None = None
 
 
 @dataclass(frozen=True)

@@ -75,7 +75,11 @@ def _load_item(config: BenchmarkConfig, record: dict) -> SpeechItem:
     path = config.ears_root / Path(*relative.parts)
     if file_digest(path) != record["sha256"]:
         raise ValueError(f"Frozen speech content changed: {record['path']}")
-    return SpeechItem(record["item_id"], record["speaker_id"], record["split"], path)
+    window = record.get("window")
+    if window is None:
+        return SpeechItem(record["item_id"], record["speaker_id"], record["split"], path)
+    return SpeechItem(record["item_id"], record["speaker_id"], record["split"], path,
+                      int(window["start_frame"]), int(window["frames"]))
 
 
 def frozen_speech(config: BenchmarkConfig) -> list[SpeechItem]:

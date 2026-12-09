@@ -21,7 +21,13 @@ LOCAL_001 = {
 }
 # jaes_kemar_g20.yaml (09/12): dyad_01 replaced (p102/p103 reserved for the networks' test).
 G20 = {**LOCAL_001, "dyad_01": ("p098/sentences_19_regular.wav", "p097/sentences_01_regular.wav")}
-MANIFESTS = {"jaes_kemar_g20.yaml": ("jaes_kemar_g20_speech.json", G20)}
+# jaes_kemar_g20.yaml (09/12, João): Brian's batch-1 scenes, regular style only.
+BRIAN_BATCH1 = {
+    "dyad_01": ("p096/sentences_16_regular.wav", "p097/sentences_02_regular.wav"),
+    "dyad_02": ("p098/sentences_22_regular.wav", "p099/rainbow_01_regular.wav"),
+    "dyad_03": ("p100/rainbow_06_regular.wav", "p101/sentences_20_regular.wav"),
+}
+MANIFESTS = {"jaes_kemar_g20.yaml": ("jaes_kemar_g20_brian_batch1_speech.json", BRIAN_BATCH1)}
 
 
 def _config(name: str):
