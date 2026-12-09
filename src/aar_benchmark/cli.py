@@ -123,6 +123,12 @@ def _parser() -> argparse.ArgumentParser:
     robustness.add_argument("--study", choices=["sigma_robustness", "impairment_surface", "delay_surface", "gain_sweep"],
                             default="sigma_robustness",
                             help="configuration block to run (default: sigma_robustness)")
+    robustness.add_argument("--sigma-star-run", type=Path,
+                            help="sigma-robustness run with an absolute sigma grid; adds the "
+                                 "sigma*(separation, tau) policy selected there at the config's "
+                                 "attention.maximum_gain_db")
+    robustness.add_argument("--pair-selection-mode", choices=["reuse_sigma_validation", "speaker_disjoint"],
+                            help="override the block's dyad selection (speaker_disjoint = test dyads)")
 
     report_parser = subcommands.add_parser(
         "robustness-report",
@@ -146,6 +152,8 @@ def _parser() -> argparse.ArgumentParser:
     paper_parser.add_argument("--hrir", default="KEMAR:ears")
     paper_parser.add_argument("--separations", nargs="+", type=float, default=[10.0, 90.0, 180.0])
     paper_parser.add_argument("--fig2-delays", nargs="+", type=float, default=[0.0, 5.0, 10.0])
+    paper_parser.add_argument("--frozen-gain-db", type=float, default=20.0,
+                              help="gain ceiling G of the fixed-gain figures (2, 5, 6, 7, 8)")
     paper_parser.add_argument("--output", required=True, type=Path)
     paper_parser.add_argument("--formats", nargs="+", default=["png", "pdf"])
 
@@ -167,7 +175,7 @@ def _parser() -> argparse.ArgumentParser:
     haspi.add_argument("--run-dir", required=True, type=Path)
     haspi.add_argument(
         "--stage",
-        choices=("control", "separator", "estimate_delay", "all"),
+        choices=("control", "separator", "estimate_delay", "gain_sweep", "all"),
         default="all",
     )
     haspi.add_argument(
@@ -385,6 +393,24 @@ def main(argv: list[str] | None = None) -> None:
                     raise ValueError("workers cannot be negative")
                 config = replace(config, sigma_robustness=replace(
                     config.sigma_robustness, workers=args.workers))
+            if args.pair_selection_mode:
+                config = replace(config, sigma_robustness=replace(
+                    config.sigma_robustness, pair_selection_mode=args.pair_selection_mode))
+            if args.sigma_star_run:
+                import pandas as pd
+                from .provenance import atomic_csv
+                from .sigma_robustness import select_sigma_star
+                source = args.sigma_star_run.resolve() / "metrics" / "sigma_robustness_pair_scores.csv"
+                if not source.is_file():
+                    raise FileNotFoundError(source)
+                star = select_sigma_star(pd.read_csv(source), float(config.attention.maximum_gain_db),
+                                         config.sigma_robustness.practical_margin)
+                star["selection_run"] = str(args.sigma_star_run)
+                atomic_csv(star, args.run_dir.resolve() / "metrics" / "sigma_star_selection.csv")
+                config = replace(config, sigma_robustness=replace(
+                    config.sigma_robustness, sigma_star_deg=tuple(
+                        (float(r.source_separation_deg), float(r.estimate_delay_ms), float(r.sigma_star_deg))
+                        for r in star.itertuples())))
             result = run_sigma_robustness(config, args.run_dir.resolve())
             print(json.dumps([str(path) for path in result], indent=2))
         elif args.command == "robustness-report":
@@ -404,7 +430,8 @@ def main(argv: list[str] | None = None) -> None:
                 haspi_run=args.haspi_run.resolve() if args.haspi_run else None,
                 gain_run=args.gain_run.resolve() if args.gain_run else None,
                 hrir=args.hrir, separations=tuple(args.separations),
-                fig2_delays_ms=tuple(args.fig2_delays), formats=tuple(args.formats))
+                fig2_delays_ms=tuple(args.fig2_delays), formats=tuple(args.formats),
+                frozen_gain_db=args.frozen_gain_db)
             print(json.dumps([str(p) for p in paths], indent=2))
         elif args.command == "hrir-preflight":
             from .hrir_preflight import inspect_sofa, preflight

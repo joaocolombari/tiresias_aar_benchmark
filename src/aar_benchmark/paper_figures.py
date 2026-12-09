@@ -43,7 +43,10 @@ SEPARATION = "Angular source separation (deg)"
 TAU = "Source-estimate delay τ (ms)"
 SDR = "Leakage SDR (dB)"
 ZERO_LINE = {"color": "0.35", "linewidth": 0.8, "linestyle": "--"}
-FROZEN_GAIN_DB = 10.0
+# Fixed gain ceiling G (dB) of figs. 2, 5, 6, 7 and 8 (raised from 10 to 20 dB on
+# 2026-12-08); build_paper_figures(frozen_gain_db=...) overrides it per call.
+FROZEN_GAIN_DB = 20.0
+HASPI_PROFILE_NOTE = "Bisgaard audiogram profiles, no fitting"
 
 
 # --------------------------------------------------------------------------- helpers
@@ -81,10 +84,20 @@ def _primary(frame: pd.DataFrame, hrir: str | None) -> pd.DataFrame:
     return subset
 
 
+def _is_direct(frame: pd.DataFrame) -> pd.Series:
+    return frame["direct_path"].astype(str).str.lower().isin(["true", "1", "1.0"])
+
+
 def _frozen_protocol(frame: pd.DataFrame) -> pd.DataFrame:
     """Direct path present at the frozen gain ceiling (accepts legacy lambda runs)."""
     if "maximum_gain_db" in frame:
-        return frame.loc[(frame["maximum_gain_db"] == FROZEN_GAIN_DB) & frame["direct_path"].astype(bool)]
+        direct = _is_direct(frame)
+        subset = frame.loc[np.isclose(frame["maximum_gain_db"], FROZEN_GAIN_DB) & direct]
+        if subset.empty:
+            available = sorted(frame.loc[direct, "maximum_gain_db"].unique())
+            raise ValueError(f"no rows at the frozen gain G = {FROZEN_GAIN_DB:g} dB "
+                             f"(available: {available}); pass frozen_gain_db")
+        return subset
     if "reinforcement_scale" in frame:
         return frame.loc[frame["reinforcement_scale"] == 1.0]
     return frame
@@ -218,8 +231,8 @@ def fig_sigma_policy_delay(sigma_pairs: pd.DataFrame, delays_ms: Iterable[float]
     axes[0].set_xlabel(SEPARATION)
     axes[0].set_ylabel("σ (deg)")
     axes[0].legend()
-    fig.suptitle("Attention width: controller optimum and predicted intelligibility under estimate delay",
-                 fontsize=11)
+    fig.suptitle("Attention width: controller optimum and predicted intelligibility under estimate delay "
+                 f"(G = {FROZEN_GAIN_DB:g} dB)", fontsize=11)
     return fig
 
 
@@ -289,9 +302,19 @@ def fig_separator_sdr(pairs: pd.DataFrame, highlighted: Iterable[float]) -> plt.
                                      _sdr_label, "Separator leakage tolerance (τ = 0, ∞ dB = ORACLE0)")
 
 
-def _surface_deltas(surface_pairs: pd.DataFrame) -> pd.DataFrame:
+def _has_sigma_star(frame: pd.DataFrame) -> bool:
+    return "sigma_policy" in frame and (frame["sigma_policy"] == "sigma_star").any()
+
+
+def _surface_deltas(surface_pairs: pd.DataFrame, policy: str = "analytical") -> pd.DataFrame:
+    """Deltas at one width policy: the analytical sigma or sigma*(separation, tau)."""
     frame = _frozen_protocol(surface_pairs)
-    frame = frame.loc[np.isclose(frame["sigma_multiplier"], 1.0)].copy()
+    policies = frame["sigma_policy"].fillna("grid") if "sigma_policy" in frame else pd.Series(
+        "grid", index=frame.index)
+    if policy == "sigma_star":
+        frame = frame.loc[policies == "sigma_star"].copy()
+    else:
+        frame = frame.loc[(policies == "grid") & np.isclose(frame["sigma_multiplier"], 1.0)].copy()
     frame["delta_vs_unprocessed"] = frame["angular_mean_mbstoi"] - frame["angular_mean_mbstoi_unprocessed"]
     oracle0 = frame.loc[(frame["estimate_delay_ms"] == 0.0) & np.isinf(frame["separator_sdr_db"]),
                         ["pair_id", "source_separation_deg", "angular_mean_mbstoi"]].rename(
@@ -308,12 +331,34 @@ def fig_estimate_delay(surface_pairs: pd.DataFrame, highlighted: Iterable[float]
     order = sorted(frame["estimate_delay_ms"].unique())
     return _degree_of_freedom_figure(frame, frame, "estimate_delay_ms", TAU, chosen, order,
                                      lambda v: f"{v:g}",
-                                     "Source-estimate delay tolerance (ideal separation, τ = 0 = ORACLE0)")
+                                     "Source-estimate delay tolerance (ideal separation, τ = 0 = ORACLE0, "
+                                     f"analytical σ, G = {FROZEN_GAIN_DB:g} dB)")
 
 
 # --------------------------------------------------------------------------- Fig. 5
-def fig_impairment_surface(surface_pairs: pd.DataFrame, highlighted: Iterable[float]) -> plt.Figure:
-    frame = _surface_deltas(surface_pairs)
+def _sigma_star_tick(delay: float, separation: float, selection: pd.DataFrame | None) -> str:
+    if selection is None:
+        return f"{delay:g}"
+    row = selection.loc[np.isclose(selection["source_separation_deg"], separation)
+                        & np.isclose(selection["estimate_delay_ms"], delay)]
+    if row.empty:
+        return f"{delay:g}"
+    if bool(row["no_reinforcement"].iloc[0]):
+        return f"{delay:g}\nnone"
+    return f"{delay:g}\n{float(row['sigma_star_deg'].iloc[0]):g}°"
+
+
+def fig_impairment_surface(surface_pairs: pd.DataFrame, highlighted: Iterable[float],
+                           sigma_star: pd.DataFrame | None = None) -> plt.Figure:
+    """Fig. 5 at sigma*(separation, tau) when the run carries that policy.
+
+    ``sigma_star`` is the selection table (``sigma_star_selection.csv``); each
+    tau column is labelled with its sigma*, or "none" when sigma* is the grid
+    minimum (no meaningful reinforcement). If the selection dyads are the
+    evaluation dyads, the title states it as a limitation.
+    """
+    star = _has_sigma_star(surface_pairs)
+    frame = _surface_deltas(surface_pairs, "sigma_star" if star else "analytical")
     chosen = _closest(frame["source_separation_deg"], highlighted)
     delays = sorted(frame["estimate_delay_ms"].unique())
     sdrs = _sdr_order(frame["separator_sdr_db"])
@@ -321,15 +366,17 @@ def fig_impairment_surface(surface_pairs: pd.DataFrame, highlighted: Iterable[fl
         ["delta_vs_unprocessed", "delta_vs_oracle0"]].mean()
     top_norm = _signed_norm(means["delta_vs_unprocessed"].to_numpy())
     bottom_norm = _negative_norm(means["delta_vs_oracle0"].to_numpy())
-    fig, axes = plt.subplots(2, len(chosen), figsize=(3.7 * len(chosen) + 1.0, 6.6), squeeze=False,
-                             sharex=True, sharey=True, constrained_layout=True)
+    # No shared x axis: with sigma* every separation has its own tick labels.
+    fig, axes = plt.subplots(2, len(chosen), figsize=(3.7 * len(chosen) + 1.0, 6.8), squeeze=False,
+                             sharey=True, constrained_layout=True)
     for column, separation in enumerate(chosen):
         part = means.loc[separation]
         for row, (metric, cmap, norm) in enumerate((("delta_vs_unprocessed", "vlag", top_norm),
                                                    ("delta_vs_oracle0", "rocket", bottom_norm))):
             pivot = part[metric].unstack("estimate_delay_ms").reindex(index=sdrs, columns=delays)
             pivot.index = [_sdr_label(v) for v in pivot.index]
-            pivot.columns = [f"{v:g}" for v in pivot.columns]
+            pivot.columns = [_sigma_star_tick(v, separation, sigma_star if star else None)
+                             for v in pivot.columns]
             _heatmap(axes[row, column], pivot, cmap, norm)
             reference = "UNPROC" if row == 0 else "ORACLE0"
             axes[row, column].set_title(f"({chr(97 + row * len(chosen) + column)}) {separation:g} deg, "
@@ -340,53 +387,81 @@ def fig_impairment_surface(surface_pairs: pd.DataFrame, highlighted: Iterable[fl
                  label="ΔMBSTOI vs. UNPROC")
     fig.colorbar(ScalarMappable(norm=bottom_norm, cmap="rocket"), ax=axes[1].tolist(), shrink=0.85,
                  label="ΔMBSTOI vs. ORACLE0")
-    fig.suptitle("Joint source-estimate delay and leakage (analytical σ, mean over dyads)", fontsize=11)
+    if star:
+        policy = "σ*(separation, τ) from the Fig. 2 grid; tick: τ (ms) and σ*"
+        if sigma_star is not None and "selection_pair_ids" in sigma_star:
+            selected = set(";".join(sigma_star["selection_pair_ids"].astype(str)).split(";"))
+            evaluated = set(frame["pair_id"].astype(str))
+            policy += ("; LIMITATION: σ* selected and evaluated on the same dyads"
+                       if selected & evaluated else "; σ* selected on validation, evaluated on test dyads")
+    else:
+        policy = "analytical σ"
+    fig.suptitle(f"Joint source-estimate delay and leakage ({policy}, G = {FROZEN_GAIN_DB:g} dB, "
+                 "mean over dyads)", fontsize=10)
     return fig
 
 
 # --------------------------------------------------------------------------- Fig. 7 (HASPI)
+HASPI_VARIANTS = (
+    ("haspi_gain_over_unprocessed_mean", "raw: HASPI(y) − HASPI(u)"),
+    ("haspi_levelmatched_gain_over_unprocessed_mean", "A: HASPI(k·y) − HASPI(u)"),
+    ("haspi_gain_over_amplified_unprocessed_mean", "B: HASPI(y) − HASPI(u/k)"),
+)
+
+
 def fig_haspi_degree_of_freedom(pairs: pd.DataFrame, x: str, x_label: str, x_order: list[float],
                                 x_tick, title: str) -> plt.Figure:
-    """ΔHASPI vs. UNPROC and vs. ORACLE0 against one separator degree of freedom.
+    """ΔHASPI against one separator degree of freedom, one curve per Bisgaard profile.
 
-    One curve per Bisgaard prescription; values averaged over the evaluated
-    angular separations (the largest between-separation SD is reported).
+    Panels: raw ΔHASPI vs UNPROC, level-control variants A (output scaled to the
+    unprocessed pooled level) and B (unprocessed scaled to the output level) when
+    present, and the raw distance from ORACLE0. Values averaged over the
+    evaluated separations (the largest between-separation SD is reported).
     """
-    frame = pairs.assign(delta_vs_unprocessed=pairs["haspi_gain_over_unprocessed_mean"],
-                         delta_vs_oracle0=-pairs["haspi_loss_vs_ideal_mean"])
-    dyads = _dyad_average(frame, ["audiogram", "source_separation_deg", x],
-                          ["delta_vs_unprocessed", "delta_vs_oracle0"])
+    variants = [(column, label) for column, label in HASPI_VARIANTS if column in pairs]
+    columns = [column for column, _ in variants]
+    frame = pairs.assign(delta_vs_oracle0=-pairs["haspi_loss_vs_ideal_mean"])
+    extra = ["output_level_gain_db"] if "output_level_gain_db" in frame else []
+    metrics = [*columns, "delta_vs_oracle0", *extra]
+    dyads = _dyad_average(frame, ["audiogram", "source_separation_deg", x], metrics)
     separations = sorted(dyads["source_separation_deg"].unique())
-    between = dyads.groupby(["audiogram", x, "source_separation_deg"])[
-        ["delta_vs_unprocessed", "delta_vs_oracle0"]].mean().groupby(["audiogram", x]).std()
-    over_separation = dyads.groupby(["dyad", "audiogram", x], as_index=False)[
-        ["delta_vs_unprocessed", "delta_vs_oracle0"]].mean()
+    between = dyads.groupby(["audiogram", x, "source_separation_deg"])[[*columns, "delta_vs_oracle0"]].mean(
+    ).groupby(["audiogram", x]).std()
+    over_separation = dyads.groupby(["dyad", "audiogram", x], as_index=False)[metrics].mean()
     profiles = _audiogram_order(over_separation)
     palette = dict(zip(profiles, sns.color_palette("colorblind", len(profiles))))
     positions = {value: index for index, value in enumerate(x_order)}
-    fig, axes = plt.subplots(1, 2, figsize=(11.4, 4.2), constrained_layout=True,
-                             gridspec_kw={"width_ratios": [1.0, 1.25]})
-    _line_with_band(axes[0], over_separation, x, "delta_vs_unprocessed", "audiogram", profiles, palette,
-                    positions)
-    axes[0].axhline(0.0, **ZERO_LINE)
-    axes[0].set_xticks(range(len(x_order)), [x_tick(v) for v in x_order])
-    axes[0].set_xlabel(x_label)
+    count = len(variants)
+    fig, axes = plt.subplots(1, count + 1, figsize=(4.3 * count + 5.0, 4.3), constrained_layout=True,
+                             gridspec_kw={"width_ratios": [1.0] * count + [1.25]})
+    for index, (column, label) in enumerate(variants):
+        axis = axes[index]
+        _line_with_band(axis, over_separation, x, column, "audiogram", profiles, palette, positions)
+        axis.axhline(0.0, **ZERO_LINE)
+        axis.set_xticks(range(len(x_order)), [x_tick(v) for v in x_order])
+        axis.set_xlabel(x_label)
+        axis.set_title(f"({chr(97 + index)}) {label}", loc="left", fontsize=9.5)
+        if index > 0:
+            axis.sharey(axes[0])
     axes[0].set_ylabel("ΔHASPI vs. UNPROC")
-    axes[0].set_title("(a) Benefit over the unprocessed scene", loc="left")
-    axes[0].legend(title="Bisgaard profile", fontsize=8, ncol=2)
+    axes[0].legend(title=HASPI_PROFILE_NOTE, fontsize=7.5, title_fontsize=7.5, ncol=2)
     pivot = over_separation.groupby(["audiogram", x])["delta_vs_oracle0"].mean().unstack(x)
     pivot = pivot.reindex(index=profiles, columns=x_order)
     pivot.columns = [x_tick(v) for v in pivot.columns]
     norm = _negative_norm(pivot.to_numpy())
-    _heatmap(axes[1], pivot, "rocket", norm)
-    fig.colorbar(ScalarMappable(norm=norm, cmap="rocket"), ax=axes[1], shrink=0.85,
-                 label="ΔHASPI vs. ORACLE0 (mean over dyads)")
-    axes[1].set_xlabel(x_label)
-    axes[1].set_ylabel("Bisgaard profile")
-    axes[1].set_title("(b) Distance from ORACLE0", loc="left")
+    _heatmap(axes[-1], pivot, "rocket", norm)
+    fig.colorbar(ScalarMappable(norm=norm, cmap="rocket"), ax=axes[-1], shrink=0.85,
+                 label="raw ΔHASPI vs. ORACLE0 (mean over dyads)")
+    axes[-1].set_xlabel(x_label)
+    axes[-1].set_ylabel("Bisgaard profile")
+    axes[-1].set_title(f"({chr(97 + count)}) Distance from ORACLE0 (raw)", loc="left", fontsize=9.5)
     worst = float(np.nanmax(between.to_numpy()))
-    fig.suptitle(f"{title} | mean over {', '.join(f'{v:g}' for v in separations)} deg "
-                 f"(max SD across separations {worst:.3f})", fontsize=11)
+    level = ""
+    if extra:
+        gains = over_separation["output_level_gain_db"]
+        level = f"; output level change −20log10 k: {gains.min():+.1f} to {gains.max():+.1f} dB"
+    fig.suptitle(f"{title} | G = {FROZEN_GAIN_DB:g} dB | mean over {', '.join(f'{v:g}' for v in separations)} deg "
+                 f"(max SD across separations {worst:.3f}){level}", fontsize=10)
     return fig
 
 
@@ -423,7 +498,58 @@ def fig_control_delay(pairs: pd.DataFrame, value: pd.Series, metric_name: str,
 
 
 # --------------------------------------------------------------------------- Gain ceiling
-def fig_gain_ceiling(gain_pairs: pd.DataFrame) -> plt.Figure:
+def _haspi_gain_rows(haspi_gain: pd.DataFrame, value: str) -> pd.DataFrame:
+    """Dyad x profile x leakage x tau means of one HASPI column at the frozen G."""
+    frame = _frozen_protocol(haspi_gain)
+    per_separation = _dyad_average(frame, ["audiogram", "separator_sdr_db", "estimate_delay_ms",
+                                           "source_separation_deg"], [value])
+    return per_separation.groupby(["dyad", "audiogram", "separator_sdr_db", "estimate_delay_ms"],
+                                  as_index=False)[value].mean()
+
+
+def _haspi_gain_panels(axes, haspi_gain: pd.DataFrame, sdrs: list[float], delays: list[float],
+                       series: list[tuple[str, str, str]], first_letter: int) -> None:
+    """One panel per leakage SDR, ΔHASPI vs tau, one colour per profile, one style per variant."""
+    profiles = _audiogram_order(haspi_gain)
+    palette = dict(zip(profiles, sns.color_palette("colorblind", len(profiles))))
+    data = {column: _haspi_gain_rows(haspi_gain, column) for column, _, _ in series}
+    for index, (axis, sdr) in enumerate(zip(axes, sdrs)):
+        for column, style, variant in series:
+            part = data[column]
+            part = part.loc[np.isclose(part["separator_sdr_db"], sdr) |
+                            (np.isinf(part["separator_sdr_db"]) & math.isinf(sdr))]
+            for profile in profiles:
+                stats = part.loc[part["audiogram"] == profile].groupby("estimate_delay_ms")[column].agg(
+                    ["mean", "std"]).sort_index()
+                xs, mean = stats.index.to_numpy(float), stats["mean"].to_numpy(float)
+                spread = np.nan_to_num(stats["std"].to_numpy(float))
+                axis.fill_between(xs, mean - spread, mean + spread, color=palette[profile], alpha=0.08,
+                                  linewidth=0)
+                axis.plot(xs, mean, style, marker="o", markersize=3, linewidth=1.5, color=palette[profile],
+                          label=f"{profile}, {variant}")
+        axis.axhline(0.0, **ZERO_LINE)
+        axis.set_xticks(delays, [f"{v:g}" for v in delays])
+        axis.set_xlabel(TAU)
+        axis.set_title(f"({chr(97 + first_letter + index)}) HASPI, leakage SDR {_sdr_label(sdr)} dB",
+                       loc="left")
+    axes[0].set_ylabel("ΔHASPI")
+    axes[0].legend(fontsize=6.5, ncol=2, loc="lower left", title=HASPI_PROFILE_NOTE, title_fontsize=6.5)
+
+
+def fig_haspi_gain_ceiling_levelmatched(haspi_gain: pd.DataFrame) -> plt.Figure:
+    """Supplementary to Fig. 8: level-matched variant A per profile at the frozen G."""
+    sdrs = _sdr_order(haspi_gain["separator_sdr_db"])
+    delays = sorted(haspi_gain["estimate_delay_ms"].unique())
+    fig, axes = plt.subplots(1, len(sdrs), figsize=(4.1 * len(sdrs) + 0.4, 4.0), sharey=True,
+                             constrained_layout=True, squeeze=False)
+    _haspi_gain_panels(axes[0], haspi_gain, sdrs, delays,
+                       [("haspi_levelmatched_gain_over_unprocessed_mean", "-", "A")], 0)
+    fig.suptitle(f"HASPI level-matched (A: HASPI(k·y) − HASPI(u)) against τ, G = {FROZEN_GAIN_DB:g} dB, "
+                 "head toward the target", fontsize=10)
+    return fig
+
+
+def fig_gain_ceiling(gain_pairs: pd.DataFrame, haspi_gain: pd.DataFrame | None = None) -> plt.Figure:
     """ΔMBSTOI vs. UNPROC against τ, one line per gain ceiling G, one panel per leakage SDR.
 
     The reinforcement-only scene (direct path removed, closed fit) is drawn dashed.
@@ -445,7 +571,8 @@ def fig_gain_ceiling(gain_pairs: pd.DataFrame) -> plt.Figure:
     palette["only"] = "0.25"
     sdrs = _sdr_order(dyads["separator_sdr_db"])
     delays = sorted(dyads["estimate_delay_ms"].unique())
-    fig, axes = plt.subplots(1, len(sdrs), figsize=(4.1 * len(sdrs) + 0.4, 4.0), sharey=True,
+    rows = 2 if haspi_gain is not None else 1
+    fig, axes = plt.subplots(rows, len(sdrs), figsize=(4.1 * len(sdrs) + 0.4, 4.0 * rows), sharey="row",
                              constrained_layout=True, squeeze=False)
     for index, (axis, sdr) in enumerate(zip(axes[0], sdrs)):
         part = dyads.loc[np.isclose(dyads["separator_sdr_db"], sdr) |
@@ -455,7 +582,7 @@ def fig_gain_ceiling(gain_pairs: pd.DataFrame) -> plt.Figure:
                 ["mean", "std"]).sort_index()
             xs, mean = stats.index.to_numpy(float), stats["mean"].to_numpy(float)
             spread = np.nan_to_num(stats["std"].to_numpy(float))
-            frozen = level != "only" and float(level) == FROZEN_GAIN_DB
+            frozen = level != "only" and np.isclose(float(level), FROZEN_GAIN_DB)
             label = ("reinforcement only (closed fit)" if level == "only"
                      else f"G = {level} dB" + (" (frozen)" if frozen else ""))
             axis.fill_between(xs, mean - spread, mean + spread, color=palette[level], alpha=0.15, linewidth=0)
@@ -467,9 +594,18 @@ def fig_gain_ceiling(gain_pairs: pd.DataFrame) -> plt.Figure:
         axis.set_title(f"({chr(97 + index)}) Leakage SDR {_sdr_label(sdr)} dB", loc="left")
     axes[0][0].set_ylabel("ΔMBSTOI vs. UNPROC")
     axes[0][0].legend(fontsize=7.5, loc="lower left")
+    if haspi_gain is not None:
+        haspi_sdrs = [v for v in sdrs if any(np.isclose(haspi_gain["separator_sdr_db"], v)
+                                             | (np.isinf(haspi_gain["separator_sdr_db"]) & math.isinf(v)))]
+        _haspi_gain_panels(axes[1][:len(haspi_sdrs)], haspi_gain, haspi_sdrs, delays,
+                           [("haspi_gain_over_unprocessed_mean", "-", "raw vs. UNPROC"),
+                            ("haspi_gain_over_amplified_unprocessed_mean", "--", "B vs. u/k")], len(sdrs))
     spread_note = f"; max SD across separations {between:.3f}" if np.isfinite(between) else ""
-    fig.suptitle(f"Gain ceiling G against the source-estimate delay budget (mean over separations{spread_note})",
-                 fontsize=11)
+    haspi_note = (f"; HASPI row: G = {FROZEN_GAIN_DB:g} dB, head toward the target, mean over "
+                  + ", ".join(f"{v:g}" for v in sorted(haspi_gain['source_separation_deg'].unique())) + " deg"
+                  if haspi_gain is not None else "")
+    fig.suptitle(f"Gain ceiling G against the source-estimate delay budget (mean over separations{spread_note})"
+                 f"{haspi_note}", fontsize=10)
     return fig
 
 
@@ -483,7 +619,8 @@ def build_paper_figures(run_dir: Path, destination: Path, *, sigma_run: Path | N
                         haspi_run: Path | None = None, gain_run: Path | None = None,
                         hrir: str | None = "KEMAR:ears", separations: tuple[float, ...] = (10.0, 90.0, 180.0),
                         fig2_delays_ms: tuple[float, ...] = (0.0, 5.0, 10.0),
-                        formats: tuple[str, ...] = ("png", "pdf")) -> list[Path]:
+                        formats: tuple[str, ...] = ("png", "pdf"),
+                        frozen_gain_db: float = FROZEN_GAIN_DB) -> list[Path]:
     """Build the manuscript and supplementary figures from existing metric tables.
 
     ``run_dir`` holds the campaign stages (envelope, separator SDR, control
@@ -493,6 +630,20 @@ def build_paper_figures(run_dir: Path, destination: Path, *, sigma_run: Path | N
     estimate-delay stage when it was run separately (defaults to ``run_dir``);
     ``gain_run`` is the gain-ceiling sweep (G x tau x leakage).
     """
+    global FROZEN_GAIN_DB
+    previous_gain, FROZEN_GAIN_DB = FROZEN_GAIN_DB, float(frozen_gain_db)
+    try:
+        return _build_paper_figures(run_dir, destination, sigma_run=sigma_run, surface_run=surface_run,
+                                    delay_run=delay_run, haspi_run=haspi_run, gain_run=gain_run, hrir=hrir,
+                                    separations=separations, fig2_delays_ms=fig2_delays_ms, formats=formats)
+    finally:
+        FROZEN_GAIN_DB = previous_gain
+
+
+def _build_paper_figures(run_dir: Path, destination: Path, *, sigma_run: Path | None,
+                         surface_run: Path | None, delay_run: Path | None, haspi_run: Path | None,
+                         gain_run: Path | None, hrir: str | None, separations: tuple[float, ...],
+                         fig2_delays_ms: tuple[float, ...], formats: tuple[str, ...]) -> list[Path]:
     _style()
     destination.mkdir(parents=True, exist_ok=True)
     supplementary = destination / "supplementary"
@@ -520,7 +671,8 @@ def build_paper_figures(run_dir: Path, destination: Path, *, sigma_run: Path | N
         surface = _read(surface_run / "metrics" / "sigma_robustness_pair_scores.csv")
         if surface is not None:
             surface = _primary(surface, hrir)
-            outputs += _save(fig_impairment_surface(surface, separations),
+            selection = _read(surface_run / "metrics" / "sigma_star_selection.csv")
+            outputs += _save(fig_impairment_surface(surface, separations, selection),
                              destination / "fig05_impairment_surface", formats)
     delay_source = delay_run or surface_run
     if delay_source is not None:
@@ -531,22 +683,29 @@ def build_paper_figures(run_dir: Path, destination: Path, *, sigma_run: Path | N
 
     if gain_run is not None:
         gain = _read(gain_run / "metrics" / "sigma_robustness_pair_scores.csv")
+        haspi_gain = _read((haspi_run or run_dir) / "metrics" / "haspi_gain_sweep_pair_scores.csv")
+        if haspi_gain is not None:
+            haspi_gain = _primary(haspi_gain, hrir)
         if gain is not None and "maximum_gain_db" in gain:
-            outputs += _save(fig_gain_ceiling(_primary(gain, hrir)), destination / "fig08_gain_ceiling", formats)
+            outputs += _save(fig_gain_ceiling(_primary(gain, hrir), haspi_gain),
+                             destination / "fig08_gain_ceiling", formats)
+        if haspi_gain is not None and "haspi_levelmatched_gain_over_unprocessed_mean" in haspi_gain:
+            outputs += _save(fig_haspi_gain_ceiling_levelmatched(haspi_gain),
+                             supplementary / "figS_haspi_gain_ceiling_levelmatched", formats)
 
     haspi_separator = _read(metrics / "haspi_separator_pair_scores.csv")
     if haspi_separator is not None:
         haspi_separator = _primary(haspi_separator, hrir)
         outputs += _save(fig_haspi_degree_of_freedom(
             haspi_separator, "separator_sdr_db", SDR, _sdr_order(haspi_separator["separator_sdr_db"]),
-            _sdr_label, "Hearing-loss-dependent leakage tolerance (HASPI, τ = 0)"),
+            _sdr_label, f"Leakage tolerance, HASPI, τ = 0 ({HASPI_PROFILE_NOTE})"),
             destination / "fig07_haspi_separator_sdr", formats)
     haspi_delay = _read((haspi_run or run_dir) / "metrics" / "haspi_estimate_delay_pair_scores.csv")
     if haspi_delay is not None:
         haspi_delay = _primary(haspi_delay, hrir)
         outputs += _save(fig_haspi_degree_of_freedom(
             haspi_delay, "estimate_delay_ms", TAU, sorted(haspi_delay["estimate_delay_ms"].unique()),
-            lambda v: f"{v:g}", "Hearing-loss-dependent source-estimate delay tolerance (HASPI, ideal separation)"),
+            lambda v: f"{v:g}", f"Source-estimate delay tolerance, HASPI, ideal separation ({HASPI_PROFILE_NOTE})"),
             destination / "fig07b_haspi_estimate_delay", formats)
 
     haspi_control = _read(metrics / "haspi_control_pair_scores.csv")

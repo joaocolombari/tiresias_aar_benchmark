@@ -197,7 +197,7 @@ def test_paper_figures_from_engine_runs(tmp_path, monkeypatch):
     module.run_sigma_robustness(config, run_dir, metric=_fake_mbstoi)
     outputs = build_paper_figures(run_dir, tmp_path / "paper", sigma_run=run_dir, surface_run=run_dir,
                                   hrir=hrir.label, separations=(30.0,), fig2_delays_ms=(0.0, 5.0),
-                                  formats=("png",))
+                                  formats=("png",), frozen_gain_db=10.0)
     names = {path.name for path in outputs}
     trials = pd.read_csv(run_dir / "metrics" / "sigma_robustness_trials.csv")
     assert {4.0, 8.0, 16.0} <= set(trials.sigma_deg.round(6))
@@ -220,3 +220,58 @@ def test_paper_gain_ceiling_figure(tmp_path, monkeypatch):
     outputs = build_paper_figures(tmp_path / "empty", tmp_path / "paper", gain_run=run_dir,
                                   hrir=hrir.label, separations=(30.0,), formats=("png",))
     assert "fig08_gain_ceiling.png" in {path.name for path in outputs}
+
+
+def test_sigma_star_policy_selection_and_figure(tmp_path, monkeypatch):
+    from aar_benchmark import sigma_robustness as module
+    from aar_benchmark.paper_figures import build_paper_figures
+    config, pair, hrir = _fixture(tmp_path)
+    grid = _settings(source_separations_deg=(30.0,), sigma_multipliers=(1.0,),
+                     sigma_values_deg=(2.0, 8.0, 16.0), leakage_sdr_db=(math.inf,))
+    config = replace(config, sigma_robustness=grid,
+                     spatial_envelope=replace(config.spatial_envelope, hrir_configurations=(hrir,)))
+    monkeypatch.setattr(module, "robustness_pairs", lambda _config: [pair])
+    sigma_run = tmp_path / "sigma"
+    module.run_sigma_robustness(config, sigma_run, metric=_fake_mbstoi)
+    pairs = pd.read_csv(sigma_run / "metrics" / "sigma_robustness_pair_scores.csv")
+    star = module.select_sigma_star(pairs, config.attention.maximum_gain_db)
+    assert set(star.estimate_delay_ms) == {0.0, 5.0}
+    assert set(star.sigma_star_deg) <= {2.0, 8.0, 16.0}
+    assert (star.at_grid_minimum == np.isclose(star.sigma_star_deg, 2.0)).all()
+    assert (star.no_reinforcement == (star.at_grid_minimum & (star.mean_delta_vs_unprocessed < 0.01))).all()
+    table = tuple((r.source_separation_deg, r.estimate_delay_ms, r.sigma_star_deg) for r in star.itertuples())
+    surface = replace(_settings(source_separations_deg=(30.0,), sigma_multipliers=(1.0,)),
+                      sigma_star_deg=table)
+    surface_config = replace(config, sigma_robustness=surface)
+    surface_run = tmp_path / "surface"
+    (surface_run / "metrics").mkdir(parents=True)
+    star.to_csv(surface_run / "metrics" / "sigma_star_selection.csv", index=False)
+    module.run_sigma_robustness(surface_config, surface_run, metric=_fake_mbstoi)
+    trials = pd.read_csv(surface_run / "metrics" / "sigma_robustness_trials.csv")
+    assert set(trials.sigma_policy) == {"grid", "sigma_star"}
+    assert mbstoi_call_count(surface_config) == len(trials) + len(
+        trials.groupby(["head_yaw_deg", "interferer_side"]))
+    starred = trials.loc[trials.sigma_policy == "sigma_star"]
+    for row in star.itertuples():
+        assert np.allclose(starred.loc[starred.estimate_delay_ms == row.estimate_delay_ms, "sigma_deg"],
+                           row.sigma_star_deg)
+    ranking = pd.read_csv(surface_run / "metrics" / "sigma_robustness_ranking.csv")
+    assert set(ranking.sigma_multiplier) == {1.0}
+    outputs = build_paper_figures(tmp_path / "empty", tmp_path / "paper", surface_run=surface_run,
+                                  hrir=hrir.label, separations=(30.0,), formats=("png",),
+                                  frozen_gain_db=10.0)
+    assert {"fig05_impairment_surface.png", "fig06_estimate_delay.png"} <= {p.name for p in outputs}
+
+
+def test_frozen_gain_must_exist(tmp_path, monkeypatch):
+    from aar_benchmark import sigma_robustness as module
+    from aar_benchmark.paper_figures import build_paper_figures
+    config, pair, hrir = _fixture(tmp_path)
+    config = replace(config, sigma_robustness=_settings(source_separations_deg=(30.0,), sigma_multipliers=(1.0,)),
+                     spatial_envelope=replace(config.spatial_envelope, hrir_configurations=(hrir,)))
+    monkeypatch.setattr(module, "robustness_pairs", lambda _config: [pair])
+    run_dir = tmp_path / "run"
+    module.run_sigma_robustness(config, run_dir, metric=_fake_mbstoi)
+    with pytest.raises(ValueError, match="frozen gain"):
+        build_paper_figures(tmp_path / "empty", tmp_path / "paper", surface_run=run_dir, hrir=hrir.label,
+                            separations=(30.0,), formats=("png",), frozen_gain_db=20.0)

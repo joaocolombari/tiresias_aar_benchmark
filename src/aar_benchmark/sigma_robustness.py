@@ -91,6 +91,66 @@ def gain_conditions(config: BenchmarkConfig) -> list[tuple[float, bool]]:
     return conditions
 
 
+def sigma_star_for(settings: Any, separation_deg: float) -> dict[float, float] | None:
+    """tau (ms) -> sigma* (deg) at one separation, or None without a sigma* table."""
+    table = getattr(settings, "sigma_star_deg", ())
+    if not table:
+        return None
+    star = {float(delay): float(sigma) for sep, delay, sigma in table
+            if np.isclose(float(sep), float(separation_deg))}
+    missing = [d for d in settings.estimate_delays_ms if float(d) not in star]
+    if missing:
+        raise ValueError(f"sigma* missing at {separation_deg:g} deg for tau = {missing} ms")
+    return star
+
+
+def select_sigma_star(pair_scores: pd.DataFrame, maximum_gain_db: float,
+                      practical_margin: float = 0.01) -> pd.DataFrame:
+    """sigma*(separation, tau) maximising the angular-mean Delta MBSTOI vs UNPROC.
+
+    Uses the absolute sigma grid of a sigma-robustness run (widths present at
+    every separation), direct path, ideal separation and gain ceiling G; the
+    mean is over the run's dyads (styles averaged within dyad). A winner at the
+    smallest grid width is flagged ``at_grid_minimum``; it is also flagged
+    ``no_reinforcement`` when its mean benefit over UNPROC is below the practical
+    margin: the grid optimum is then to (almost) not reinforce, not a meaningful
+    width. (At small separations the grid minimum can be a genuine optimum.)
+    """
+    frame = pair_scores.copy()
+    if "sigma_policy" in frame:
+        frame = frame.loc[frame["sigma_policy"].fillna("grid") == "grid"]
+    direct = frame["direct_path"].astype(str).str.lower().isin(["true", "1", "1.0"])
+    frame = frame.loc[direct & np.isclose(frame["maximum_gain_db"], maximum_gain_db)
+                      & np.isinf(frame["separator_sdr_db"])].copy()
+    if frame.empty:
+        raise ValueError(f"no ideal-separation rows at G = {maximum_gain_db:g} dB for sigma* selection")
+    frame["sigma_key"] = frame["sigma_deg"].round(6)
+    per_separation = frame.groupby("source_separation_deg")["sigma_key"].apply(set)
+    common = set.intersection(*per_separation)
+    if len(common) < 2:
+        raise ValueError("sigma* selection needs an absolute sigma grid (sigma_values_deg)")
+    frame = frame.loc[frame["sigma_key"].isin(common)]
+    frame["delta"] = frame["angular_mean_mbstoi"] - frame["angular_mean_mbstoi_unprocessed"]
+    frame["dyad"] = frame["pair_id"].astype(str).str.rsplit("_", n=1).str[-1]
+    dyads = frame.groupby(["dyad", "source_separation_deg", "estimate_delay_ms", "sigma_key"],
+                          as_index=False)["delta"].mean()
+    means = dyads.groupby(["source_separation_deg", "estimate_delay_ms", "sigma_key"])["delta"].mean()
+    grid_minimum = min(common)
+    rows = []
+    for (separation, delay), curve in means.groupby(level=[0, 1]):
+        curve = curve.droplevel([0, 1])
+        sigma = float(curve.idxmax())
+        rows.append({"source_separation_deg": float(separation), "estimate_delay_ms": float(delay),
+                     "sigma_star_deg": sigma, "mean_delta_vs_unprocessed": float(curve.max()),
+                     "grid_minimum_deg": float(grid_minimum),
+                     "at_grid_minimum": bool(np.isclose(sigma, grid_minimum)),
+                     "no_reinforcement": bool(np.isclose(sigma, grid_minimum)
+                                              and float(curve.max()) < practical_margin),
+                     "maximum_gain_db": float(maximum_gain_db),
+                     "selection_pair_ids": ";".join(sorted(frame["pair_id"].astype(str).unique()))})
+    return pd.DataFrame(rows)
+
+
 def evaluate_robustness_pair(
     config: BenchmarkConfig,
     pair: StylePair,
@@ -127,6 +187,7 @@ def evaluate_robustness_pair(
         candidates = sigma_candidates(separation_deg, settings.sigma_multipliers,
                                       getattr(settings, "sigma_values_deg", ()))
         analytical = analytical_optimal_sigma_deg(separation_deg)
+        star = sigma_star_for(settings, separation_deg)
         for head_yaw_deg in _head_angle_grid(separation_deg, settings.head_angle_step_deg):
             for side in unique_mirrored_sides(separation_deg, settings.interferer_sides):
                 interferer_azimuth = float(side * separation_deg)
@@ -138,7 +199,11 @@ def evaluate_robustness_pair(
                     delay_samples = int(round(delay_ms * rate / 1000.0))
                     for sdr_db in settings.leakage_sdr_db:
                         estimate_t, estimate_i = oracle_estimates(target, interferer, delay_samples, sdr_db)
-                        for multiplier, sigma_deg in candidates.items():
+                        widths = [(m, sd, "grid") for m, sd in candidates.items()]
+                        if star is not None and float(delay_ms) in star:
+                            widths.append((star[float(delay_ms)] / analytical,
+                                           star[float(delay_ms)], "sigma_star"))
+                        for multiplier, sigma_deg, sigma_policy in widths:
                             for maximum_gain, direct_path in conditions:
                                 g_t = gaussian_attention_gain(0.0, float(head_yaw_deg), sigma_deg,
                                                               maximum_gain)[2]
@@ -161,6 +226,7 @@ def evaluate_robustness_pair(
                                     "direct_path": bool(direct_path),
                                     "target_gain_db": float(20.0 * np.log10(g_t)),
                                     "sigma_multiplier": multiplier, "sigma_deg": sigma_deg,
+                                    "sigma_policy": sigma_policy,
                                     "analytical_sigma_deg": analytical,
                                     "mbstoi": score(target, output),
                                     "mbstoi_unprocessed": unprocessed,
@@ -175,6 +241,8 @@ def mbstoi_call_count(config: BenchmarkConfig) -> int:
         widths = len(sigma_candidates(separation, s.sigma_multipliers, s.sigma_values_deg))
         conditions = len(s.leakage_sdr_db) * widths * len(gain_conditions(config))
         per_angle = 1 + len(s.estimate_delays_ms) * conditions
+        if s.sigma_star_deg:
+            per_angle += len(s.estimate_delays_ms) * len(s.leakage_sdr_db) * len(gain_conditions(config))
         angles = len(_head_angle_grid(separation, s.head_angle_step_deg))
         total += angles * len(unique_mirrored_sides(separation, s.interferer_sides)) * per_angle
     return total
@@ -182,7 +250,10 @@ def mbstoi_call_count(config: BenchmarkConfig) -> int:
 
 def integrate_pair_scores(trials: pd.DataFrame) -> pd.DataFrame:
     """Average sides and styles within dyad at each angle, then angular mean."""
-    keys = ["pair_id", *CELL, "sigma_multiplier", "sigma_deg"]
+    if "sigma_policy" not in trials:
+        trials = trials.assign(sigma_policy="grid")
+    trials = trials.assign(sigma_policy=trials["sigma_policy"].fillna("grid"))
+    keys = ["pair_id", *CELL, "sigma_policy", "sigma_multiplier", "sigma_deg"]
     metrics = ["mbstoi", "mbstoi_unprocessed"]
     angular = trials.groupby([*keys, "head_yaw_deg"], as_index=False, dropna=False).agg(
         **{c: (c, "mean") for c in metrics},
@@ -239,6 +310,9 @@ def summarize_robustness(pair_scores: pd.DataFrame, config: BenchmarkConfig) -> 
     seed = settings.bootstrap_seed
     processed, unprocessed = "angular_mean_mbstoi", "angular_mean_mbstoi_unprocessed"
     tag = ""
+    if "sigma_policy" in pair_scores:
+        # sigma* rows are a separate policy, read directly by the figures.
+        pair_scores = pair_scores.loc[pair_scores["sigma_policy"].fillna("grid") == "grid"]
 
     # Ranking of sigma candidates inside each impairment cell.
     ranking_rows = []

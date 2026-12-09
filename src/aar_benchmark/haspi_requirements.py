@@ -7,6 +7,7 @@ import math
 import multiprocessing
 import os
 import threading
+from dataclasses import replace
 from concurrent.futures import ProcessPoolExecutor, as_completed
 from pathlib import Path
 from typing import Any, Callable
@@ -66,114 +67,115 @@ def _system_pairs(config: BenchmarkConfig) -> list[StylePair]:
     )
 
 
-def _profile_metrics(
+# Bump whenever the HASPI level-control definition changes: it enters every
+# HASPI checkpoint token so stale condition tables are never reused.
+HASPI_LEVEL_CONTROL_VERSION = 1
+LEVEL_VARIANTS = ("raw", "A", "B")
+
+
+def pooled_rms(signal: np.ndarray) -> float:
+    """RMS over both ears together (one scalar per binaural signal)."""
+    return float(np.sqrt(np.mean(np.asarray(signal, dtype=float) ** 2)))
+
+
+def level_match_factor(unprocessed: np.ndarray, output: np.ndarray) -> float:
+    """k = rms_pooled(u) / rms_pooled(y): one scalar for both ears (ILD preserved).
+
+    ``k * y`` has the pooled level of the unprocessed scene (variant A) and
+    ``u / k`` raises the unprocessed scene to the pooled level of the output
+    (variant B). ``output_level_gain_db = -20 log10(k)`` is the level change the
+    processing applied.
+    """
+    output_rms = pooled_rms(output)
+    if output_rms <= 1e-12:
+        raise ValueError("HASPI level control: output has zero RMS")
+    return pooled_rms(unprocessed) / output_rms
+
+
+def haspi_level_bundle(
     target: np.ndarray,
     unprocessed: np.ndarray,
-    ideal: np.ndarray,
-    output: np.ndarray,
+    signal: np.ndarray,
     config: BenchmarkConfig,
     audiograms: dict[str, tuple[np.ndarray, np.ndarray]],
     metric: HaspiFunction,
-    cached_unprocessed: dict[str, dict[str, float]] | None = None,
-    cached_ideal: dict[str, dict[str, float]] | None = None,
     progress: ProgressFunction | None = None,
-) -> list[dict[str, Any]]:
-    rows: list[dict[str, Any]] = []
+) -> tuple[float, dict[str, dict[str, dict[str, float]]]]:
+    """Raw, level-matched (A) and amplified-reference (B) HASPI of one signal.
+
+    raw: HASPI(target, y); A: HASPI(target, k y); B: HASPI(target, u / k).
+    Every variant uses the same scene calibration level1 (from the clean target),
+    so A and B differ from raw only through the presented signal level. When
+    ``signal`` is the unprocessed scene, k = 1 and all three are HASPI(u).
+    """
+    is_unprocessed = signal is unprocessed
+    k = 1.0 if is_unprocessed else level_match_factor(unprocessed, signal)
+    result: dict[str, dict[str, dict[str, float]]] = {}
     for profile, (frequencies, levels) in audiograms.items():
-        unprocessed_scores = (
-            cached_unprocessed[profile]
-            if cached_unprocessed is not None
-            else haspi_ear_scores(
-                target,
-                unprocessed,
-                config.audio.sample_rate_hz,
-                frequencies,
-                levels,
+        def score(degraded: np.ndarray) -> dict[str, float]:
+            values = haspi_ear_scores(
+                target, degraded, config.audio.sample_rate_hz, frequencies, levels,
                 config.haspi_requirements.presentation_level_db_spl,
-                _profile_seed(config, profile),
-                metric,
-            )
-        )
-        if cached_unprocessed is None and progress is not None:
-            progress(2)
-        ideal_scores = (
-            cached_ideal[profile]
-            if cached_ideal is not None
-            else haspi_ear_scores(
-                target,
-                ideal,
-                config.audio.sample_rate_hz,
-                frequencies,
-                levels,
-                config.haspi_requirements.presentation_level_db_spl,
-                _profile_seed(config, profile),
-                metric,
-            )
-        )
-        if cached_ideal is None and progress is not None:
-            progress(2)
-        if output is ideal:
-            output_scores = ideal_scores
-        elif output is unprocessed:
-            output_scores = unprocessed_scores
-        else:
-            output_scores = haspi_ear_scores(
-                target,
-                output,
-                config.audio.sample_rate_hz,
-                frequencies,
-                levels,
-                config.haspi_requirements.presentation_level_db_spl,
-                _profile_seed(config, profile),
-                metric,
-            )
+                _profile_seed(config, profile), metric)
             if progress is not None:
                 progress(2)
+            return values
+        raw = score(signal)
+        if is_unprocessed:
+            result[profile] = {"raw": raw, "A": raw, "B": raw}
+        else:
+            result[profile] = {"raw": raw, "A": score(k * signal), "B": score(unprocessed / k)}
+    return k, result
+
+
+def _profile_metrics(
+    unprocessed: tuple[float, dict[str, dict[str, dict[str, float]]]],
+    ideal: tuple[float, dict[str, dict[str, dict[str, float]]]],
+    output: tuple[float, dict[str, dict[str, dict[str, float]]]],
+    config: BenchmarkConfig,
+    audiograms: dict[str, tuple[np.ndarray, np.ndarray]],
+) -> list[dict[str, Any]]:
+    """Condition rows from precomputed level bundles (see :func:`haspi_level_bundle`)."""
+    rows: list[dict[str, Any]] = []
+    _, unprocessed_bundle = unprocessed
+    ideal_k, ideal_bundle = ideal
+    output_k, output_bundle = output
+    for profile, (frequencies, levels) in audiograms.items():
+        u = unprocessed_bundle[profile]["raw"]
+        i_raw, i_a, i_b = (ideal_bundle[profile][v] for v in LEVEL_VARIANTS)
+        o_raw, o_a, o_b = (output_bundle[profile][v] for v in LEVEL_VARIANTS)
         row: dict[str, Any] = {
             "audiogram": profile,
             "audiogram_frequencies_hz": ";".join(f"{value:g}" for value in frequencies),
             "audiogram_levels_db_hl": ";".join(f"{value:g}" for value in levels),
             "presentation_level_db_spl": config.haspi_requirements.presentation_level_db_spl,
-            "level1_db_spl": ideal_scores["level1_db_spl"],
+            "level1_db_spl": i_raw["level1_db_spl"],
             "processing_rule": "none",
+            "haspi_level_control_version": HASPI_LEVEL_CONTROL_VERSION,
+            "output_level_gain_db": float(-20.0 * np.log10(output_k)),
+            "ideal_level_gain_db": float(-20.0 * np.log10(ideal_k)),
         }
         for aggregation in AGGREGATIONS:
-            row[f"unprocessed_haspi_{aggregation}"] = unprocessed_scores[aggregation]
-            row[f"ideal_haspi_{aggregation}"] = ideal_scores[aggregation]
-            row[f"output_haspi_{aggregation}"] = output_scores[aggregation]
-            row[f"haspi_loss_vs_ideal_{aggregation}"] = (
-                ideal_scores[aggregation] - output_scores[aggregation]
-            )
-            row[f"haspi_gain_over_unprocessed_{aggregation}"] = (
-                output_scores[aggregation] - unprocessed_scores[aggregation]
-            )
+            row[f"unprocessed_haspi_{aggregation}"] = u[aggregation]
+            row[f"ideal_haspi_{aggregation}"] = i_raw[aggregation]
+            row[f"output_haspi_{aggregation}"] = o_raw[aggregation]
+            row[f"haspi_loss_vs_ideal_{aggregation}"] = i_raw[aggregation] - o_raw[aggregation]
+            row[f"haspi_gain_over_unprocessed_{aggregation}"] = o_raw[aggregation] - u[aggregation]
+            # Variant A: output attenuated to the unprocessed pooled level.
+            row[f"output_levelmatched_haspi_{aggregation}"] = o_a[aggregation]
+            row[f"haspi_levelmatched_gain_over_unprocessed_{aggregation}"] = o_a[aggregation] - u[aggregation]
+            row[f"ideal_levelmatched_haspi_{aggregation}"] = i_a[aggregation]
+            row[f"ideal_haspi_levelmatched_gain_over_unprocessed_{aggregation}"] = (
+                i_a[aggregation] - u[aggregation])
+            row[f"haspi_levelmatched_loss_vs_ideal_{aggregation}"] = i_a[aggregation] - o_a[aggregation]
+            # Variant B: unprocessed scene amplified to the output pooled level.
+            row[f"unprocessed_amplified_haspi_{aggregation}"] = o_b[aggregation]
+            row[f"haspi_gain_over_amplified_unprocessed_{aggregation}"] = o_raw[aggregation] - o_b[aggregation]
+            row[f"ideal_unprocessed_amplified_haspi_{aggregation}"] = i_b[aggregation]
+            row[f"ideal_haspi_gain_over_amplified_unprocessed_{aggregation}"] = (
+                i_raw[aggregation] - i_b[aggregation])
         rows.append(row)
     return rows
-
-
-def _score_cache(
-    target: np.ndarray,
-    signal: np.ndarray,
-    config: BenchmarkConfig,
-    audiograms: dict[str, tuple[np.ndarray, np.ndarray]],
-    metric: HaspiFunction,
-    progress: ProgressFunction | None,
-) -> dict[str, dict[str, float]]:
-    result: dict[str, dict[str, float]] = {}
-    for profile, (frequencies, levels) in audiograms.items():
-        result[profile] = haspi_ear_scores(
-            target,
-            signal,
-            config.audio.sample_rate_hz,
-            frequencies,
-            levels,
-            config.haspi_requirements.presentation_level_db_spl,
-            _profile_seed(config, profile),
-            metric,
-        )
-        if progress is not None:
-            progress(2)
-    return result
 
 
 def evaluate_haspi_control_pair(
@@ -246,11 +248,11 @@ def evaluate_haspi_control_pair(
                     ideal_gain_target[:, None] * target
                     + ideal_gain_interferer[:, None] * interferer
                 )
-                unprocessed_cache = _score_cache(
-                    target, unprocessed, config, audiograms, metric, progress
+                unprocessed_cache = haspi_level_bundle(
+                    target, unprocessed, unprocessed, config, audiograms, metric, progress
                 )
-                ideal_cache = _score_cache(
-                    target, ideal, config, audiograms, metric, progress
+                ideal_cache = haspi_level_bundle(
+                    target, unprocessed, ideal, config, audiograms, metric, progress
                 )
                 for delay_ms in config.haspi_requirements.control_delays_ms:
                     if np.isclose(delay_ms, 0.0):
@@ -276,17 +278,12 @@ def evaluate_haspi_control_pair(
                             )[:, None]
                             * interferer
                         )
+                    output_cache = (
+                        ideal_cache if output is ideal else haspi_level_bundle(
+                            target, unprocessed, output, config, audiograms, metric, progress)
+                    )
                     for profile_row in _profile_metrics(
-                        target,
-                        unprocessed,
-                        ideal,
-                        output,
-                        config,
-                        audiograms,
-                        metric,
-                        unprocessed_cache,
-                        ideal_cache,
-                        progress,
+                        unprocessed_cache, ideal_cache, output_cache, config, audiograms
                     ):
                         rows.append(
                             {
@@ -363,10 +360,12 @@ def evaluate_haspi_separator_pair(
                 )[0]
             )
             ideal = target_gain * target + interferer_gain * interferer
-            unprocessed_cache = _score_cache(
-                target, unprocessed, config, audiograms, metric, progress
+            unprocessed_cache = haspi_level_bundle(
+                target, unprocessed, unprocessed, config, audiograms, metric, progress
             )
-            ideal_cache = _score_cache(target, ideal, config, audiograms, metric, progress)
+            ideal_cache = haspi_level_bundle(
+                target, unprocessed, ideal, config, audiograms, metric, progress
+            )
             for separator_sdr_db in active_sdr_values:
                 if math.isinf(separator_sdr_db):
                     output = ideal
@@ -379,17 +378,12 @@ def evaluate_haspi_separator_pair(
                         + (target_gain - 1.0) * estimate_target
                         + (interferer_gain - 1.0) * estimate_interferer
                     )
+                output_cache = (
+                    ideal_cache if output is ideal else haspi_level_bundle(
+                        target, unprocessed, output, config, audiograms, metric, progress)
+                )
                 for profile_row in _profile_metrics(
-                    target,
-                    unprocessed,
-                    ideal,
-                    output,
-                    config,
-                    audiograms,
-                    metric,
-                    unprocessed_cache,
-                    ideal_cache,
-                    progress,
+                    unprocessed_cache, ideal_cache, output_cache, config, audiograms
                 ):
                     rows.append(
                         {
@@ -448,8 +442,10 @@ def evaluate_haspi_estimate_delay_pair(
             interferer_gain = float(_gain_vector(interferer_azimuth, np.array([0.0]), sigma_deg,
                                                  config.attention.maximum_gain_db)[0])
             ideal = target_gain * target + interferer_gain * interferer
-            unprocessed_cache = _score_cache(target, unprocessed, config, audiograms, metric, progress)
-            ideal_cache = _score_cache(target, ideal, config, audiograms, metric, progress)
+            unprocessed_cache = haspi_level_bundle(target, unprocessed, unprocessed, config,
+                                                   audiograms, metric, progress)
+            ideal_cache = haspi_level_bundle(target, unprocessed, ideal, config, audiograms,
+                                             metric, progress)
             for delay_ms in config.haspi_requirements.estimate_delays_ms:
                 delay_samples = int(round(delay_ms * rate / 1000.0))
                 if delay_samples == 0:
@@ -458,9 +454,10 @@ def evaluate_haspi_estimate_delay_pair(
                     estimate_t, estimate_i = oracle_estimates(target, interferer, delay_samples, math.inf)
                     output = (unprocessed + (target_gain - 1.0) * estimate_t
                               + (interferer_gain - 1.0) * estimate_i)
-                for profile_row in _profile_metrics(target, unprocessed, ideal, output, config,
-                                                    audiograms, metric, unprocessed_cache,
-                                                    ideal_cache, progress):
+                output_cache = (ideal_cache if output is ideal else haspi_level_bundle(
+                    target, unprocessed, output, config, audiograms, metric, progress))
+                for profile_row in _profile_metrics(unprocessed_cache, ideal_cache, output_cache,
+                                                    config, audiograms):
                     rows.append({
                         "pair_id": pair.pair_id,
                         "speech_style": pair.style,
@@ -476,15 +473,102 @@ def evaluate_haspi_estimate_delay_pair(
     return pd.DataFrame(rows)
 
 
+def haspi_gain_sweep_gains(config: BenchmarkConfig) -> tuple[float, ...]:
+    return config.haspi_requirements.gain_sweep_gains_db or (float(config.attention.maximum_gain_db),)
+
+
+def _gain_sweep_pairs(config: BenchmarkConfig) -> list[StylePair]:
+    """Same dyads as the MBSTOI gain sweep (fig. 8 rows share their dyads)."""
+    from .sigma_robustness import robustness_pairs
+    return robustness_pairs(replace(config, sigma_robustness=config.gain_sweep))
+
+
+def evaluate_haspi_gain_sweep_pair(
+    config: BenchmarkConfig,
+    pair: StylePair,
+    hrir_configuration: HrirConfiguration,
+    metric: HaspiFunction = haspi_score,
+    progress: ProgressFunction | None = None,
+) -> pd.DataFrame:
+    """HASPI over the gain-sweep tau x leakage grid at the HASPI separations.
+
+    Static scene, head toward the target (as the other HASPI stages), analytical
+    sigma; y = x + (g_T - 1) xhat_T + (g_I - 1) xhat_I with xhat from
+    :func:`oracle_estimates`. ORACLE0 (tau = 0, ideal separation) is the ideal
+    reference at the same gain ceiling.
+    """
+    settings = config.gain_sweep
+    audiograms = load_bisgaard_audiograms(
+        config.haspi_requirements.audiogram_csv, config.haspi_requirements.profiles)
+    rate = config.audio.sample_rate_hz
+    sample_count = int(round(settings.evaluation_duration_s * rate))
+    mono_target = load_speech_segment(pair.target, config)[:sample_count]
+    mono_interferer = load_speech_segment(pair.interferer, config)[:sample_count]
+    sample_count = min(len(mono_target), len(mono_interferer))
+    mono_target, mono_interferer = mono_target[:sample_count], mono_interferer[:sample_count]
+    hrir = load_hrir(hrir_configuration.sofa_path, hrir_configuration.receiver_indices, rate)
+    rows: list[dict[str, Any]] = []
+    for separation_deg in config.haspi_requirements.source_separations_deg:
+        sigma_deg = _policy_sigma_deg(config, separation_deg)
+        for interferer_side in unique_mirrored_sides(separation_deg, settings.interferer_sides):
+            interferer_azimuth = float(interferer_side * separation_deg)
+            target = _static_binaural(mono_target, hrir, 0.0, config)
+            interferer = _static_binaural(mono_interferer, hrir, interferer_azimuth, config)
+            unprocessed = target + interferer
+            unprocessed_cache = haspi_level_bundle(target, unprocessed, unprocessed, config,
+                                                   audiograms, metric, progress)
+            for gain_db in haspi_gain_sweep_gains(config):
+                target_gain = float(_gain_vector(0.0, np.array([0.0]), sigma_deg, gain_db)[0])
+                interferer_gain = float(_gain_vector(interferer_azimuth, np.array([0.0]),
+                                                     sigma_deg, gain_db)[0])
+                ideal = target_gain * target + interferer_gain * interferer
+                ideal_cache = haspi_level_bundle(target, unprocessed, ideal, config, audiograms,
+                                                 metric, progress)
+                for delay_ms in settings.estimate_delays_ms:
+                    delay_samples = int(round(delay_ms * rate / 1000.0))
+                    for sdr_db in settings.leakage_sdr_db:
+                        if delay_samples == 0 and math.isinf(sdr_db):
+                            output, output_cache = ideal, ideal_cache
+                        else:
+                            estimate_t, estimate_i = oracle_estimates(
+                                target, interferer, delay_samples, sdr_db)
+                            output = (unprocessed + (target_gain - 1.0) * estimate_t
+                                      + (interferer_gain - 1.0) * estimate_i)
+                            output_cache = haspi_level_bundle(target, unprocessed, output, config,
+                                                              audiograms, metric, progress)
+                        for profile_row in _profile_metrics(unprocessed_cache, ideal_cache,
+                                                            output_cache, config, audiograms):
+                            rows.append({
+                                "pair_id": pair.pair_id,
+                                "speech_style": pair.style,
+                                "hats": hrir_configuration.hats,
+                                "microphone": hrir_configuration.microphone,
+                                "hrir_configuration": hrir_configuration.label,
+                                "source_separation_deg": separation_deg,
+                                "sigma_deg": sigma_deg,
+                                "interferer_side": interferer_side,
+                                "maximum_gain_db": float(gain_db),
+                                "direct_path": True,
+                                "estimate_delay_ms": float(delay_ms),
+                                "separator_sdr_db": float(sdr_db),
+                                **profile_row,
+                            })
+    return pd.DataFrame(rows)
+
+
 def _sdr_values_from_mbstoi(
     run_dir: Path,
     config: BenchmarkConfig,
 ) -> dict[float, tuple[float, ...]]:
     path = run_dir / "metrics" / "separator_sdr_trials.csv"
     if not path.is_file():
-        raise FileNotFoundError(
-            "separator-SDR results are missing; finish system-requirements first"
-        )
+        # A HASPI-only run (e.g. a new gain ceiling) need not repeat the MBSTOI
+        # separator grid: use the prespecified HASPI SDR subgrid as configured.
+        LOGGER.warning("separator-SDR MBSTOI results missing in %s; using the configured "
+                       "HASPI SDR subgrid", run_dir)
+        values = tuple(sorted(set(config.haspi_requirements.separator_sdr_db),
+                              key=lambda value: (not math.isinf(value), -value)))
+        return {float(sep): values for sep in config.haspi_requirements.source_separations_deg}
     frame = pd.read_csv(path)
     result: dict[float, tuple[float, ...]] = {}
     for separation in config.haspi_requirements.source_separations_deg:
@@ -531,6 +615,17 @@ def _checkpoint_token(
     }
     if kind == "estimate_delay":
         scientific_settings["estimate_delays"] = config.haspi_requirements.estimate_delays_ms
+    if kind == "gain_sweep":
+        scientific_settings["gain_sweep"] = {
+            "gains_db": haspi_gain_sweep_gains(config),
+            "estimate_delays_ms": config.gain_sweep.estimate_delays_ms,
+            "leakage_sdr_db": config.gain_sweep.leakage_sdr_db,
+            "evaluation_duration_s": config.gain_sweep.evaluation_duration_s,
+            "interferer_sides": config.gain_sweep.interferer_sides,
+        }
+    # Level-control variants are part of every condition table (cache key).
+    scientific_settings["level_control"] = {"version": HASPI_LEVEL_CONTROL_VERSION,
+                                            "variants": LEVEL_VARIANTS}
     digest = fingerprint(scientific_settings)[:16]
     return f"{kind}__{pair.pair_id}__{hrir.label.replace(':', '_')}__{digest}"
 
@@ -556,6 +651,8 @@ def _evaluate_task(
         )
     if kind == "estimate_delay":
         return kind, evaluate_haspi_estimate_delay_pair(config, pair, hrir, progress=progress)
+    if kind == "gain_sweep":
+        return kind, evaluate_haspi_gain_sweep_pair(config, pair, hrir, progress=progress)
     raise ValueError(f"unknown HASPI task: {kind}")
 
 
@@ -564,28 +661,29 @@ def _call_count(
     config: BenchmarkConfig,
     sdr_values: dict[float, tuple[float, ...]] | None,
 ) -> int:
+    """Ear-level HASPI calls: UNPROC once, every other signal raw + A + B."""
     settings = config.system_requirements
     profile_ears = 2 * len(config.haspi_requirements.profiles)
     total = 0
     for separation in config.haspi_requirements.source_separations_deg:
+        if kind == "gain_sweep":
+            side_count = len(unique_mirrored_sides(separation, config.gain_sweep.interferer_sides))
+            grid = len(config.gain_sweep.estimate_delays_ms) * len(config.gain_sweep.leakage_sdr_db)
+            total += side_count * (1 + 3 * grid * len(haspi_gain_sweep_gains(config)))
+            continue
         side_count = len(unique_mirrored_sides(separation, settings.interferer_sides))
         if kind == "control":
-            conditions = 2 + sum(
-                not np.isclose(delay, 0.0)
-                for delay in config.haspi_requirements.control_delays_ms
-            )
-            total += (
-                side_count
-                * len(config.haspi_requirements.angular_velocities_deg_s)
-                * conditions
-            )
+            others = 1 + sum(not np.isclose(delay, 0.0)
+                             for delay in config.haspi_requirements.control_delays_ms)
+            total += side_count * len(config.haspi_requirements.angular_velocities_deg_s) * (1 + 3 * others)
         elif kind == "estimate_delay":
             delays = config.haspi_requirements.estimate_delays_ms
-            total += side_count * (2 + sum(not np.isclose(d, 0.0) for d in delays))
+            others = 1 + sum(not np.isclose(d, 0.0) for d in delays)
+            total += side_count * (1 + 3 * others)
         else:
             values = (sdr_values or {}).get(float(separation), ())
-            conditions = 2 + sum(np.isfinite(value) for value in values)
-            total += side_count * conditions
+            others = 1 + sum(np.isfinite(value) for value in values)
+            total += side_count * (1 + 3 * others)
     return total * profile_ears
 
 
@@ -645,7 +743,9 @@ def _summarize(
     metrics = [
         f"{prefix}_{aggregation}"
         for aggregation in AGGREGATIONS
-        for prefix in ("haspi_loss_vs_ideal", "haspi_gain_over_unprocessed")
+        for prefix in ("haspi_loss_vs_ideal", "haspi_gain_over_unprocessed",
+                       "haspi_levelmatched_loss_vs_ideal", "haspi_levelmatched_gain_over_unprocessed",
+                       "haspi_gain_over_amplified_unprocessed")
     ]
     rows: list[dict[str, Any]] = []
     for keys, group in frame.groupby(groups, sort=True, dropna=False):
@@ -714,8 +814,8 @@ def run_haspi_requirements(
     if not config.haspi_requirements.enabled:
         raise ValueError("haspi_requirements.enabled is false")
     configure_cache(run_dir)
-    if stage not in {"control", "separator", "estimate_delay", "all"}:
-        raise ValueError("HASPI stage must be control, separator, estimate_delay or all")
+    if stage not in {"control", "separator", "estimate_delay", "gain_sweep", "all"}:
+        raise ValueError("HASPI stage must be control, separator, estimate_delay, gain_sweep or all")
     if stage == "estimate_delay" and not config.haspi_requirements.estimate_delays_ms:
         raise ValueError("haspi_requirements.estimate_delays_ms is empty")
     if not config.haspi_requirements.audiogram_csv.is_file():
@@ -737,7 +837,7 @@ def run_haspi_requirements(
     pending: list[tuple[str, StylePair, HrirConfiguration, Path]] = []
     for kind in kinds:
         for hrir in config.spatial_envelope.hrir_configurations:
-            for pair in pairs:
+            for pair in (_gain_sweep_pairs(config) if kind == "gain_sweep" else pairs):
                 token = _checkpoint_token(config, pair, hrir, kind, sdr_values)
                 path = checkpoint_dir / f"{token}.csv"
                 if path.is_file():
@@ -808,6 +908,11 @@ def run_haspi_requirements(
                     frame = evaluate_haspi_estimate_delay_pair(
                         config, pair, hrir, metric=metric, progress=callback
                     )
+                elif kind == "gain_sweep":
+                    result_kind = kind
+                    frame = evaluate_haspi_gain_sweep_pair(
+                        config, pair, hrir, metric=metric, progress=callback
+                    )
                 else:
                     if sdr_values is None:
                         raise ValueError("separator HASPI evaluation requires SDR values")
@@ -835,6 +940,7 @@ def run_haspi_requirements(
             "control": ["angular_velocity_deg_s", "control_delay_ms"],
             "separator": ["separator_sdr_db"],
             "estimate_delay": ["estimate_delay_ms"],
+            "gain_sweep": ["maximum_gain_db", "direct_path", "estimate_delay_ms", "separator_sdr_db"],
         }[kind]
         pair_scores = _pair_average(trials, conditions)
         summary = _summarize(pair_scores, conditions, config)
@@ -863,6 +969,16 @@ def run_haspi_requirements(
                     "pooled clean-target binaural RMS maps to presentation level; "
                     "one level1 is reused across all conditions in the scene"
                 ),
+                "level_control": {
+                    "version": HASPI_LEVEL_CONTROL_VERSION,
+                    "k": "rms_pooled(unprocessed) / rms_pooled(output), one scalar for both ears",
+                    "output_level_gain_db": "-20 log10(k)",
+                    "raw": "HASPI(target, y)",
+                    "A": "HASPI(target, k y), same level1 (output_levelmatched_haspi_*)",
+                    "B": "HASPI(target, u / k), same level1 (unprocessed_amplified_haspi_*)",
+                    "ideal": "same variants for ORACLE0 (ideal_levelmatched_haspi_*, "
+                             "ideal_unprocessed_amplified_haspi_*)",
+                },
                 "aggregation": list(AGGREGATIONS),
                 "audiogram_source": str(config.haspi_requirements.audiogram_csv),
                 "audiogram_reference": "Bisgaard et al. 2010, DOI 10.1177/1084713810379609",

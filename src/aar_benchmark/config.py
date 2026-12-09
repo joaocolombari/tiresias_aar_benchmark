@@ -398,6 +398,9 @@ def _load_config(path: str | Path) -> BenchmarkConfig:
     if haspi_estimate_delays and (0.0 not in haspi_estimate_delays or any(
             v < 0 or not math.isfinite(v) for v in haspi_estimate_delays)):
         raise ConfigError("haspi_requirements.estimate_delays_ms must be finite, non-negative and include 0")
+    haspi_gain_sweep_gains = tuple(sorted({float(v) for v in haspi.get("gain_sweep_gains_db", [])}))
+    if any(not (math.isfinite(v) and v > 0) for v in haspi_gain_sweep_gains):
+        raise ConfigError("haspi_requirements.gain_sweep_gains_db must be finite and positive")
     if haspi_bootstrap_samples < 100:
         raise ConfigError("haspi_requirements.bootstrap_samples must be at least 100")
     if haspi_workers < 0:
@@ -548,6 +551,7 @@ def _load_config(path: str | Path) -> BenchmarkConfig:
             bootstrap_seed=haspi_bootstrap_seed,
             workers=haspi_workers,
             estimate_delays_ms=haspi_estimate_delays,
+            gain_sweep_gains_db=haspi_gain_sweep_gains,
         ),
     )
 

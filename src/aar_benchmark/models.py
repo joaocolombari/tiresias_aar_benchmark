@@ -120,6 +120,10 @@ class HaspiRequirementsConfig:
     # Source-estimate delays tau (ms) for the HASPI estimate-delay stage (ideal
     # separation, frozen gain). Empty disables that stage.
     estimate_delays_ms: tuple[float, ...] = ()
+    # Gain ceilings G (dB) for the HASPI gain-sweep stage (tau x leakage grid of
+    # the gain_sweep block, head toward the target). Empty: the frozen
+    # attention.maximum_gain_db only.
+    gain_sweep_gains_db: tuple[float, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -143,6 +147,11 @@ class SigmaRobustnessConfig:
     # Also evaluate the reinforcement-only oracle (no direct path) at the
     # frozen attention.maximum_gain_db.
     include_reinforcement_only: bool = False
+    # Optional per-cell width sigma*(separation, tau) as (separation_deg,
+    # estimate_delay_ms, sigma_deg) triples, selected on another run (e.g. the
+    # Fig. 2 sigma grid). Evaluated in addition to the multiplier candidates and
+    # tagged sigma_policy = "sigma_star".
+    sigma_star_deg: tuple[tuple[float, float, float], ...] = ()
     practical_margin: float = 0.01
     bootstrap_samples: int = 5000
     bootstrap_seed: int = 20261210
