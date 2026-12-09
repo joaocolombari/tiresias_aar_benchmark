@@ -19,6 +19,9 @@ LOCAL_001 = {
     "dyad_02": ("p101/sentences_02_regular.wav", "p002/sentences_23_regular.wav"),
     "dyad_03": ("p100/sentences_24_regular.wav", "p001/sentences_20_regular.wav"),
 }
+# jaes_kemar_g20.yaml (09/12): dyad_01 replaced (p102/p103 reserved for the networks' test).
+G20 = {**LOCAL_001, "dyad_01": ("p098/sentences_19_regular.wav", "p097/sentences_01_regular.wav")}
+MANIFESTS = {"jaes_kemar_g20.yaml": ("jaes_kemar_g20_speech.json", G20)}
 
 
 def _config(name: str):
@@ -36,10 +39,11 @@ def _paths(config, pairs) -> dict:
 @pytest.mark.parametrize("name", CONFIGS)
 def test_campaign_configs_reproduce_local_001_sentences(name):
     config = _config(name)
-    assert config.frozen_manifest == ROOT / "configs" / "manifests" / "jaes_kemar_local001_speech.json"
-    assert _paths(config, robustness_pairs(config)) == LOCAL_001
+    manifest, expected = MANIFESTS.get(name, ("jaes_kemar_local001_speech.json", LOCAL_001))
+    assert config.frozen_manifest == ROOT / "configs" / "manifests" / manifest
+    assert _paths(config, robustness_pairs(config)) == expected
     regular = [p for p in _system_pairs(config) if p.style == "regular"]
-    assert _paths(config, regular) == LOCAL_001
+    assert _paths(config, regular) == expected
 
 
 def test_complete_cycles_cannot_change_frozen_pairs():
@@ -53,9 +57,21 @@ def test_complete_cycles_cannot_change_frozen_pairs():
     assert len(selected[0]) == 3 * len(styles)
 
 
-def test_frozen_dyad_03_equals_unfrozen_selection():
-    """dyad_03 never changed, so its pairs (and cached metric cells) are identical."""
-    config = _config("jaes_kemar_g20.yaml")
+def test_frozen_dyad_03_equals_unfrozen_selection(tmp_path):
+    """dyad_03 never changed, so its pairs (and cached metric cells) are identical.
+
+    The unfrozen selection depends on the speakers present, so it runs on a corpus
+    holding only the six local_001 speakers (links into the local EARS copy)."""
+    config = _config("jaes_kemar.yaml")
+    corpus = tmp_path / "EARS"
+    corpus.mkdir()
+    for speaker in ("p001", "p002", "p100", "p101", "p102", "p103"):
+        if not (config.ears_root / speaker).is_dir():
+            pytest.skip("local_001 speakers not available")
+        (corpus / speaker).mkdir()  # file links: rglob does not descend into linked folders
+        for source in (config.ears_root / speaker).glob("sentences_*.wav"):
+            (corpus / speaker / source.name).symlink_to(source.resolve())
+    config = replace(config, ears_root=corpus)
     frozen = {p.pair_id: p for p in robustness_pairs(config)}
     unfrozen = {p.pair_id: p for p in select_ears_style_pairs(replace(config, frozen_manifest=None), ("regular",), 3)}
     assert frozen["dyad_03"].target.path.resolve() == unfrozen["dyad_03"].target.path.resolve()

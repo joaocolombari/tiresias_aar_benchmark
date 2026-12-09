@@ -134,8 +134,23 @@ def _line_with_band(axis, frame: pd.DataFrame, x: str, y: str, hue: str, order: 
 
 
 def _heatmap(axis, pivot: pd.DataFrame, cmap: str, norm, fmt: str = ".3f") -> None:
-    sns.heatmap(pivot, annot=True, fmt=fmt, cmap=cmap, norm=norm, linewidths=0.4,
-                linecolor="white", cbar=False, ax=axis, annot_kws={"fontsize": 7})
+    """Continuous colour map over the (categorical) grid: values at the grid points,
+    Gouraud-interpolated between them; no cell lines and no numbers (João, 09/12).
+    Rows run top to bottom as in a table; ``fmt`` is kept for call compatibility."""
+    values = np.ma.masked_invalid(pivot.to_numpy(dtype=float))
+    rows, columns = values.shape
+    xs, ys = np.arange(columns, dtype=float), np.arange(rows, dtype=float)
+    if columns > 1 and rows > 1:
+        axis.pcolormesh(xs, ys, values, cmap=cmap, norm=norm, shading="gouraud")
+    else:
+        axis.pcolormesh(np.arange(columns + 1) - 0.5, np.arange(rows + 1) - 0.5, values,
+                        cmap=cmap, norm=norm, shading="flat")
+    axis.set_xticks(xs, [str(v) for v in pivot.columns])
+    axis.set_yticks(ys, [str(v) for v in pivot.index])
+    pad = 0.0 if columns > 1 else 0.5
+    axis.set_xlim(-pad, columns - 1 + pad)
+    pad = 0.0 if rows > 1 else 0.5
+    axis.set_ylim(rows - 1 + pad, -pad)
     axis.grid(False)
     axis.tick_params(axis="y", rotation=0)
 
@@ -208,17 +223,21 @@ def fig_sigma_policy_delay(sigma_pairs: pd.DataFrame, delays_ms: Iterable[float]
     fig, axes = plt.subplots(1, 1 + len(delays), figsize=(4.2 * (1 + len(delays)) + 1.0, 5.4),
                              constrained_layout=True, gridspec_kw={"width_ratios": [1.0] + [1.15] * len(delays)})
     winners = {}
+    sigma_range = (float(frame["sigma_key"].min()), float(frame["sigma_key"].max()))
     for column, delay in enumerate(delays, start=1):
-        pivot = means.loc[delay].unstack("source_separation_deg").sort_index(ascending=False)
-        pivot.columns = [f"{v:g}" for v in pivot.columns]
-        pivot.index = [f"{v:g}" for v in pivot.index]
+        pivot = means.loc[delay].unstack("source_separation_deg").sort_index()
+        sigmas, seps = pivot.index.to_numpy(float), pivot.columns.to_numpy(float)
         axis = axes[column]
-        sns.heatmap(pivot, cmap="mako", norm=norm, linewidths=0.4, linecolor="white", cbar=False,
-                    yticklabels=2, ax=axis)
-        best_rows = np.nanargmax(pivot.to_numpy(), axis=0)
-        axis.scatter(np.arange(len(pivot.columns)) + 0.5, best_rows + 0.5, marker="o", s=30,
-                     facecolors="none", edgecolors="white", linewidths=1.2, zorder=5)
-        winners[delay] = [float(pivot.index[row]) for row in best_rows]
+        # Continuous map (values at the grid points, Gouraud-interpolated), no cell lines.
+        axis.pcolormesh(seps, sigmas, np.ma.masked_invalid(pivot.to_numpy(float)), cmap="mako",
+                        norm=norm, shading="gouraud")
+        best = sigmas[np.nanargmax(pivot.to_numpy(), axis=0)]
+        axis.plot(seps, best, "o", markersize=5, markerfacecolor="none", markeredgecolor="white",
+                  markeredgewidth=1.3, zorder=5)
+        axis.plot(seps, [analytical_optimal_sigma_deg(float(v)) for v in seps], "--", color="white",
+                  linewidth=1.0, alpha=0.8, zorder=4)
+        winners[delay] = [float(v) for v in best]
+        axis.set_ylim(*sigma_range)
         axis.set_title(f"({chr(97 + column)}) τ = {_tau_tick(delay)} ms", loc="left")
         axis.set_xlabel(SEPARATION)
         axis.set_ylabel("σ (deg)" if column == 1 else "")
@@ -226,6 +245,8 @@ def fig_sigma_policy_delay(sigma_pairs: pd.DataFrame, delays_ms: Iterable[float]
         axis.grid(False)
     fig.colorbar(ScalarMappable(norm=norm, cmap="mako"), ax=axes[1:].tolist(), shrink=0.85,
                  label="Angular-mean ΔMBSTOI vs. UNPROC (mean over dyads)")
+    axes[1].annotate("circles: MBSTOI-best σ; dashed: analytical σ", (0.02, 0.98), xycoords="axes fraction",
+                     va="top", fontsize=7.5, color="white")
     fine = np.linspace(min(separations), max(separations), 200)
     palette = sns.color_palette("colorblind")
     axes[0].plot(fine, [analytical_optimal_sigma_deg(float(v)) for v in fine], color=palette[0],
@@ -233,6 +254,7 @@ def fig_sigma_policy_delay(sigma_pairs: pd.DataFrame, delays_ms: Iterable[float]
     if delays and np.isclose(delays[0], 0.0):
         axes[0].plot(separations, winners[delays[0]], linestyle="none", marker="x", markersize=7,
                      markeredgewidth=1.8, color=palette[1], label="MBSTOI-best σ, τ = 0 ms")
+    axes[0].set_ylim(*sigma_range)  # same sigma scale as the maps
     axes[0].set_title("(a) Width policy", loc="left")
     axes[0].set_xlabel(SEPARATION)
     axes[0].set_ylabel("σ (deg)")
@@ -722,21 +744,21 @@ def _build_paper_figures(run_dir: Path, destination: Path, *, sigma_run: Path | 
     sdr_pairs = _read(metrics / "separator_sdr_pair_scores.csv")
     if fig4_source == "surface" and surface is not None and _surface_has_sdr_grid(surface):
         outputs += _save(fig_separator_sdr_from_surface(surface, separations),
-                         destination / "fig04_separator_sdr", formats)
+                         destination / "fig03_separator_sdr", formats)
     elif sdr_pairs is not None:
         outputs += _save(fig_separator_sdr(_primary(sdr_pairs, hrir), separations),
-                         destination / "fig04_separator_sdr", formats)
+                         destination / "fig03_separator_sdr", formats)
 
     if surface_run is not None and surface is not None:
         selection = _read(surface_run / "metrics" / "sigma_star_selection.csv")
         outputs += _save(fig_impairment_surface(surface, separations, selection),
-                         destination / "fig05_impairment_surface", formats)
+                         destination / "fig04_impairment_surface", formats)
     delay_source = delay_run or surface_run
     if delay_source is not None:
         delays = _read(delay_source / "metrics" / "sigma_robustness_pair_scores.csv")
         if delays is not None:
             outputs += _save(fig_estimate_delay(_primary(delays, hrir), separations),
-                             destination / "fig06_estimate_delay", formats)
+                             destination / "fig05_estimate_delay", formats)
 
     if gain_run is not None:
         gain = _read(gain_run / "metrics" / "sigma_robustness_pair_scores.csv")
@@ -748,7 +770,7 @@ def _build_paper_figures(run_dir: Path, destination: Path, *, sigma_run: Path | 
             haspi_gain = _primary(haspi_gain, hrir)
         if gain is not None and "maximum_gain_db" in gain:
             outputs += _save(fig_gain_ceiling(_primary(gain, hrir), haspi_gain),
-                             destination / "fig08_gain_ceiling", formats)
+                             destination / "fig07_gain_ceiling", formats)
         if haspi_gain is not None and "haspi_levelmatched_gain_over_unprocessed_mean" in haspi_gain:
             outputs += _save(fig_haspi_gain_ceiling_levelmatched(haspi_gain),
                              supplementary / "figS_haspi_gain_ceiling_levelmatched", formats)
@@ -759,7 +781,7 @@ def _build_paper_figures(run_dir: Path, destination: Path, *, sigma_run: Path | 
         outputs += _save(fig_haspi_degree_of_freedom(
             haspi_separator, "separator_sdr_db", SDR, _sdr_order(haspi_separator["separator_sdr_db"]),
             _sdr_label, f"Leakage tolerance, HASPI, τ = 0 ({HASPI_PROFILE_NOTE})"),
-            destination / "fig07_haspi_separator_sdr", formats)
+            destination / "fig06_haspi_separator_sdr", formats)
     haspi_delay = (_read((haspi_run or run_dir) / "metrics" / "haspi_estimate_delay_pair_scores.csv")
                    if with_haspi_tau else None)
     if haspi_delay is not None:
@@ -767,7 +789,7 @@ def _build_paper_figures(run_dir: Path, destination: Path, *, sigma_run: Path | 
         outputs += _save(fig_haspi_degree_of_freedom(
             haspi_delay, "estimate_delay_ms", TAU, sorted(haspi_delay["estimate_delay_ms"].unique()),
             lambda v: f"{v:g}", f"Source-estimate delay tolerance, HASPI, ideal separation ({HASPI_PROFILE_NOTE})"),
-            destination / "fig07b_haspi_estimate_delay", formats)
+            supplementary / "figS_haspi_estimate_delay", formats)
 
     haspi_control = _read(metrics / "haspi_control_pair_scores.csv")
     if haspi_control is not None:

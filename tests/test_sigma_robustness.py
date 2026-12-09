@@ -202,8 +202,8 @@ def test_paper_figures_from_engine_runs(tmp_path, monkeypatch):
     trials = pd.read_csv(run_dir / "metrics" / "sigma_robustness_trials.csv")
     assert {4.0, 8.0, 16.0} <= set(trials.sigma_deg.round(6))
     assert mbstoi_call_count(config) == len(trials) + len(trials.groupby(["head_yaw_deg", "interferer_side"]))
-    assert {"fig02_sigma_policy_delay.png", "fig04_separator_sdr.png", "fig05_impairment_surface.png",
-            "fig06_estimate_delay.png", "figS_analytical_width_curves.png"} <= names
+    assert {"fig02_sigma_policy_delay.png", "fig03_separator_sdr.png", "fig04_impairment_surface.png",
+            "fig05_estimate_delay.png", "figS_analytical_width_curves.png"} <= names
     # Fig. 4 from the surface keeps the pilot SDR grid (off-grid surface SDRs are dropped).
     from aar_benchmark import paper_figures
     monkeypatch.setattr(paper_figures, "FROZEN_GAIN_DB", 10.0)
@@ -217,7 +217,7 @@ def test_paper_figures_from_engine_runs(tmp_path, monkeypatch):
     legacy = build_paper_figures(run_dir, tmp_path / "legacy", surface_run=run_dir, hrir=hrir.label,
                                  separations=(30.0,), formats=("png",), frozen_gain_db=10.0,
                                  fig4_source="separator_sdr")
-    assert "fig04_separator_sdr.png" not in {path.name for path in legacy}
+    assert "fig03_separator_sdr.png" not in {path.name for path in legacy}
     with pytest.raises(ValueError, match="fig4_source"):
         build_paper_figures(run_dir, tmp_path / "bad", surface_run=run_dir, hrir=hrir.label,
                             formats=("png",), frozen_gain_db=10.0, fig4_source="pilot")
@@ -236,7 +236,7 @@ def test_paper_gain_ceiling_figure(tmp_path, monkeypatch):
     module.run_sigma_robustness(config, run_dir, metric=_fake_mbstoi)
     outputs = build_paper_figures(tmp_path / "empty", tmp_path / "paper", gain_run=run_dir,
                                   hrir=hrir.label, separations=(30.0,), formats=("png",))
-    assert "fig08_gain_ceiling.png" in {path.name for path in outputs}
+    assert "fig07_gain_ceiling.png" in {path.name for path in outputs}
 
 
 def test_sigma_star_policy_selection_and_figure(tmp_path, monkeypatch):
@@ -277,7 +277,7 @@ def test_sigma_star_policy_selection_and_figure(tmp_path, monkeypatch):
     outputs = build_paper_figures(tmp_path / "empty", tmp_path / "paper", surface_run=surface_run,
                                   hrir=hrir.label, separations=(30.0,), formats=("png",),
                                   frozen_gain_db=10.0)
-    assert {"fig05_impairment_surface.png", "fig06_estimate_delay.png"} <= {p.name for p in outputs}
+    assert {"fig04_impairment_surface.png", "fig05_estimate_delay.png"} <= {p.name for p in outputs}
 
 
 def test_frozen_gain_must_exist(tmp_path, monkeypatch):
