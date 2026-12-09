@@ -4,9 +4,12 @@ import pytest
 clarity = pytest.importorskip("clarity.evaluator.mbstoi")
 
 
+@pytest.mark.parametrize("module", ["fast_mbstoi", "fast_mbstoi_ec"])
 @pytest.mark.parametrize("coarseness", [10, 4])
-def test_fast_mbstoi_matches_clarity(coarseness):
-    from aar_benchmark.fast_mbstoi import mbstoi as fast
+def test_fast_mbstoi_matches_clarity(coarseness, module):
+    import importlib
+    mod = importlib.import_module(f"aar_benchmark.{module}")
+    fast = getattr(mod, "mbstoi", None) or mod.mbstoi_fast
     rng = np.random.default_rng(7)
     rate = 44100
     count = int(1.5 * rate)

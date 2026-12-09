@@ -71,6 +71,13 @@ def robustness_pairs(config: BenchmarkConfig) -> list[StylePair]:
         excluded_speakers=excluded, selection_namespace="system-test", split="test")
 
 
+def head_angles(settings: Any, separation_deg: float) -> np.ndarray:
+    """Head yaws evaluated for one separation: the [-D/2, D/2] grid, or 0 alone."""
+    if getattr(settings, "head_angle_mode", "integrate") == "target":
+        return np.asarray([0.0])
+    return _head_angle_grid(separation_deg, settings.head_angle_step_deg)
+
+
 def sigma_candidates(separation_deg: float, multipliers: tuple[float, ...],
                      absolute_deg: tuple[float, ...] = ()) -> dict[float, float]:
     """Multiplier -> sigma (deg); absolute widths are keyed by sigma / analytical."""
@@ -188,7 +195,7 @@ def evaluate_robustness_pair(
                                       getattr(settings, "sigma_values_deg", ()))
         analytical = analytical_optimal_sigma_deg(separation_deg)
         star = sigma_star_for(settings, separation_deg)
-        for head_yaw_deg in _head_angle_grid(separation_deg, settings.head_angle_step_deg):
+        for head_yaw_deg in head_angles(settings, separation_deg):
             for side in unique_mirrored_sides(separation_deg, settings.interferer_sides):
                 interferer_azimuth = float(side * separation_deg)
                 target = rendered(target_mono, float(wrap_degrees(0.0 - head_yaw_deg)))
@@ -243,7 +250,7 @@ def mbstoi_call_count(config: BenchmarkConfig) -> int:
         per_angle = 1 + len(s.estimate_delays_ms) * conditions
         if s.sigma_star_deg:
             per_angle += len(s.estimate_delays_ms) * len(s.leakage_sdr_db) * len(gain_conditions(config))
-        angles = len(_head_angle_grid(separation, s.head_angle_step_deg))
+        angles = len(head_angles(s, separation))
         total += angles * len(unique_mirrored_sides(separation, s.interferer_sides)) * per_angle
     return total
 
@@ -263,13 +270,15 @@ def integrate_pair_scores(trials: pd.DataFrame) -> pd.DataFrame:
         ordered = group.sort_values("head_yaw_deg")
         angles = ordered["head_yaw_deg"].to_numpy(dtype=float)
         width = float(angles[-1] - angles[0])
-        if width <= 0:
-            raise ValueError("angular integration requires at least two head angles")
+        if len(angles) > 1 and width <= 0:
+            raise ValueError("angular integration requires distinct head angles")
         row = {**dict(zip(keys, values, strict=True)),
                "head_angle_count": len(angles),
                "speech_style_count": int(ordered["speech_style_count"].max())}
         for column in metrics:
-            row[f"angular_mean_{column}"] = float(trapezoid(ordered[column], angles) / width)
+            # One angle (head static on the target): the value itself, no mean.
+            row[f"angular_mean_{column}"] = (float(ordered[column].iloc[0]) if len(angles) == 1
+                                             else float(trapezoid(ordered[column], angles) / width))
         rows.append(row)
     return pd.DataFrame(rows)
 
@@ -453,6 +462,8 @@ def _task_token(config: BenchmarkConfig, pair: StylePair, hrir: HrirConfiguratio
     settings = asdict(config.sigma_robustness)
     for key in ("workers", "bootstrap_samples", "bootstrap_seed", "enabled", "practical_margin"):
         settings.pop(key, None)
+    if settings.get("head_angle_mode") == "integrate":
+        settings.pop("head_angle_mode")  # keeps checkpoints of earlier runs valid
     payload = {"pair": pair, "hrir": hrir, "seed": config.seed, "audio": config.audio,
                "spatial": config.spatial, "gain": config.attention.maximum_gain_db,
                "coarseness": config.sigma_intelligibility.mbstoi_grid_coarseness,

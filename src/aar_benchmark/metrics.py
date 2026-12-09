@@ -218,7 +218,9 @@ def mbstoi_score(
     try:
         import clarity.evaluator.mbstoi  # noqa: F401  (parameters and helpers)
 
-        from .fast_mbstoi import mbstoi  # vectorised, numerically identical to clarity's
+        # Brian's vectorised MBSTOI (shared with the separator pipeline); numerically
+        # identical to clarity's and to .fast_mbstoi.
+        from .fast_mbstoi_ec import mbstoi_fast as mbstoi
     except ModuleNotFoundError as error:
         raise RuntimeError(
             "MBSTOI requires the intelligibility extra: "

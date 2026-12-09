@@ -135,6 +135,9 @@ class SigmaRobustnessConfig:
     evaluation_duration_s: float = 4.0
     source_separations_deg: tuple[float, ...] = (30.0, 60.0, 120.0, 180.0)
     head_angle_step_deg: float = 10.0
+    # "integrate": angular mean over head yaw in [-separation/2, +separation/2];
+    # "target": head static on the target (yaw 0), no angular mean.
+    head_angle_mode: str = "integrate"
     interferer_sides: tuple[int, ...] = (-1, 1)
     estimate_delays_ms: tuple[float, ...] = (0.0, 5.0, 10.0, 20.0, 40.0)
     leakage_sdr_db: tuple[float, ...] = (float("inf"), 20.0, 10.0)

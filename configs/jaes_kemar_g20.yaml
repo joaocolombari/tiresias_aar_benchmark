@@ -91,7 +91,8 @@ sigma_intelligibility:
   geometric_top_k: 3
   fixed_sigma_values_deg: []
   evaluation_duration_s: 2.0
-  mbstoi_grid_coarseness: 10
+  # 1 = pyclarity default, as in Brian's separator pipeline (decided 09/12, João).
+  mbstoi_grid_coarseness: 1
   practical_equivalence_margin: 0.01
   bootstrap_samples: 5000
   bootstrap_seed: 20261203
@@ -180,6 +181,8 @@ impairment_surface:
   pair_selection_mode: speaker_disjoint
   evaluation_duration_s: 4.0
   source_separations_deg: [10, 20, 30, 40, 50, 60, 70, 80, 90, 100, 110, 120, 130, 140, 150, 160, 170, 180]
+  # Head static on the target (alpha_A = 0), no angular mean (DECISOES_2026-12-09, sec. 2).
+  head_angle_mode: target
   head_angle_step_deg: 20
   interferer_sides: [-1, 1]
   estimate_delays_ms: [0, 5, 10, 15, 20, 25, 30, 35, 40, 45, 50]
@@ -199,6 +202,8 @@ gain_sweep:
   pair_selection_mode: reuse_sigma_validation
   evaluation_duration_s: 4.0
   source_separations_deg: [10, 20, 30, 40, 50, 60, 70, 80, 90, 100, 110, 120, 130, 140, 150, 160, 170, 180]
+  # Head static on the target (alpha_A = 0), no angular mean (DECISOES_2026-12-09, sec. 2).
+  head_angle_mode: target
   head_angle_step_deg: 20
   interferer_sides: [-1, 1]
   estimate_delays_ms: [0, 5, 10, 15, 20, 40]

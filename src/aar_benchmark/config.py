@@ -578,6 +578,7 @@ def _parse_sigma_robustness(
             "evaluation_duration_s", min(defaults.evaluation_duration_s, duration_limit))),
         source_separations_deg=floats("source_separations_deg", defaults.source_separations_deg),
         head_angle_step_deg=float(raw.get("head_angle_step_deg", defaults.head_angle_step_deg)),
+        head_angle_mode=str(raw.get("head_angle_mode", defaults.head_angle_mode)).strip().lower(),
         interferer_sides=tuple(int(v) for v in raw.get("interferer_sides", [-1, 1])),
         estimate_delays_ms=tuple(sorted(set(floats("estimate_delays_ms", defaults.estimate_delays_ms)))),
         leakage_sdr_db=tuple(sorted(set(floats("leakage_sdr_db", defaults.leakage_sdr_db)),
@@ -603,6 +604,8 @@ def _parse_sigma_robustness(
         raise ConfigError("sigma_robustness separations must appear in spatial_envelope")
     if settings.head_angle_step_deg <= 0:
         raise ConfigError("sigma_robustness.head_angle_step_deg must be positive")
+    if settings.head_angle_mode not in {"integrate", "target"}:
+        raise ConfigError("sigma_robustness.head_angle_mode must be 'integrate' or 'target'")
     if set(settings.interferer_sides) - {-1, 1} or not settings.interferer_sides:
         raise ConfigError("sigma_robustness.interferer_sides may contain only -1 and 1")
     if 0.0 not in settings.estimate_delays_ms or any(
