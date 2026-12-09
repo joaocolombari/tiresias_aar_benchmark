@@ -1,3 +1,9 @@
+# 09/12 (DECISOES_2026-12-09, João): tau grid in samples (0-768 @ 44.1 kHz) in every
+# stage and in oracles; impairment_surface and gain_sweep with the head static on the
+# target (no angular mean; the sigma stage keeps the angular mean); MBSTOI gridcoarseness 1
+# (Brian's implementation, fast_mbstoi_ec); no HASPI x tau stage (fig. 7b and the HASPI
+# row of fig. 8 dropped); dyad_01 replaced in the frozen manifest. The comments below
+# that mention 0-50 ms, sigma* in Fig. 5 or the HASPI estimate-delay stage predate this.
 # G = 20 dB variant of configs/jaes_kemar.yaml (decided 2026-12-08): the fixed
 # reinforcement ceiling of figs. 2, 5, 6, 7 and 8 is 20 dB instead of 10 dB.
 # Differences from jaes_kemar.yaml:
@@ -39,7 +45,9 @@ audio:
 speech:
   # Frozen dyads/sentences of outputs/jaes_kemar_local_001 (see docs/jaes/G20_RUNBOOK.md);
   # pairs come from this file whatever complete_cycles or other selection flags say.
-  frozen_manifest: manifests/jaes_kemar_local001_speech.json
+  # dyad_01 replaced (p103/p102 -> p098/p097; DECISOES_2026-12-09 sec. 7) by
+  # scripts/replace_manifest_dyad.py; dyad_02/03 identical to jaes_kemar_local001_speech.json.
+  frozen_manifest: manifests/jaes_kemar_g20_speech.json
   speakers:
     train: 2
     validation: 2
@@ -138,14 +146,15 @@ haspi_requirements:
   control_delays_ms: [0, 20, 40]
   angular_velocities_deg_s: [30, 60, 120]
   separator_sdr_db: [.inf, 20, 10, 5, 0]
-  # HASPI vs source-estimate delay tau (ideal separation, frozen G = 20 dB).
-  estimate_delays_ms: [0, 5, 10, 15, 20, 25, 30, 35, 40, 45, 50]
+  # No HASPI x tau stage (DECISOES_2026-12-09, sec. 5): HASPI only where tau = 0
+  # (control delay and leakage); the default HASPI realigns and hides tau.
   bootstrap_samples: 5000
   bootstrap_seed: 20261205
   workers: 0
 
 oracles:
-  delay_ms: [0, 5, 10, 15, 20, 25, 30, 35, 40, 45, 50]
+  # tau grid in samples at 44.1 kHz (DECISOES_2026-12-09, sec. 3): 0, 1.45, 2.18, 4.35, 5.80, 8.71, 11.61, 17.41 ms.
+  delay_samples: [0, 64, 96, 192, 256, 384, 512, 768]
   leakage_sdr_db: [.inf, 40, 35, 30, 27.5, 25, 22.5, 20, 17.5, 15, 12.5, 10, 7.5, 5, 2.5, 0]
 
 sigma_robustness:
@@ -159,7 +168,8 @@ sigma_robustness:
   head_angle_step_deg: 20
   interferer_sides: [-1, 1]
   # Full tau grid of impairment_surface: sigma*(separation, tau) for Fig. 5.
-  estimate_delays_ms: [0, 5, 10, 15, 20, 25, 30, 35, 40, 45, 50]
+  # tau grid in samples at 44.1 kHz (DECISOES_2026-12-09, sec. 3): 0, 1.45, 2.18, 4.35, 5.80, 8.71, 11.61, 17.41 ms.
+  estimate_delays_samples: [0, 64, 96, 192, 256, 384, 512, 768]
   leakage_sdr_db: [.inf]
   sigma_multipliers: [1.0]
   sigma_values_deg: [2, 4, 6, 8, 10, 12, 14, 16, 18, 20, 22, 24, 26, 28, 30, 32, 34, 36, 38, 40, 42, 44, 46, 48, 50, 52, 54, 56, 58, 60, 62, 64, 66, 68, 70, 72, 74, 76, 78, 80, 82, 84, 86, 88, 90]
@@ -185,7 +195,8 @@ impairment_surface:
   head_angle_mode: target
   head_angle_step_deg: 20
   interferer_sides: [-1, 1]
-  estimate_delays_ms: [0, 5, 10, 15, 20, 25, 30, 35, 40, 45, 50]
+  # tau grid in samples at 44.1 kHz (DECISOES_2026-12-09, sec. 3): 0, 1.45, 2.18, 4.35, 5.80, 8.71, 11.61, 17.41 ms.
+  estimate_delays_samples: [0, 64, 96, 192, 256, 384, 512, 768]
   leakage_sdr_db: [.inf, 40, 35, 30, 27.5, 25, 22.5, 20, 17.5, 15, 12.5, 10, 7.5, 5, 2.5, 0]
   sigma_multipliers: [1.0]
   practical_margin: 0.01
@@ -206,7 +217,8 @@ gain_sweep:
   head_angle_mode: target
   head_angle_step_deg: 20
   interferer_sides: [-1, 1]
-  estimate_delays_ms: [0, 5, 10, 15, 20, 40]
+  # tau grid in samples at 44.1 kHz (DECISOES_2026-12-09, sec. 3): 0, 1.45, 2.18, 4.35, 5.80, 8.71, 11.61, 17.41 ms.
+  estimate_delays_samples: [0, 64, 96, 192, 256, 384, 512, 768]
   leakage_sdr_db: [.inf, 20, 10]
   sigma_multipliers: [1.0]
   maximum_gains_db: [6, 10, 15, 20]

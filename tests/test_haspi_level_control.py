@@ -138,7 +138,7 @@ def test_haspi_figures_show_variants(tmp_path, monkeypatch):
     gains = evaluate_haspi_gain_sweep_pair(config, pair, hrir, _fake_haspi)
     _pair_average(gains, ["maximum_gain_db", "direct_path", "estimate_delay_ms", "separator_sdr_db"]).to_csv(
         run_dir / "metrics" / "haspi_gain_sweep_pair_scores.csv", index=False)
-    outputs = build_paper_figures(run_dir, tmp_path / "paper", gain_run=gain_run, hrir=hrir.label,
+    outputs = build_paper_figures(run_dir, tmp_path / "paper", gain_run=gain_run, hrir=hrir.label, with_haspi_tau=True,
                                   separations=(30.0,), formats=("png",), frozen_gain_db=10.0)
     names = {path.name for path in outputs}
     assert {"fig07b_haspi_estimate_delay.png", "fig08_gain_ceiling.png",

@@ -13,7 +13,8 @@ C=${C:-configs/jaes_kemar_g20.yaml}
 W=${W:-8}
 PY=${PY:-.venv/bin/python}
 MIN_FREE_GB=${MIN_FREE_GB:-1.5}
-WITH_HASPI_TAU=${WITH_HASPI_TAU:-1}
+# HASPI x tau (fig. 8 HASPI row, fig. 7b) dropped by DECISOES_2026-12-09 sec. 5.
+WITH_HASPI_TAU=${WITH_HASPI_TAU:-0}
 L=outputs/logs/$(basename "$R").log
 mkdir -p "$R" outputs/logs
 
@@ -49,15 +50,15 @@ figures() {
 }
 
 stage "fig2 sigma grid" sigma-robustness --config "$C" --run-dir "$R" --workers "$W"
-stage "fig5/6 surface + sigma*" sigma-robustness --config "$C" --study impairment_surface \
-  --run-dir "$R/impairment_surface" --sigma-star-run "$R" --pair-selection-mode "$PAIR_MODE" --workers "$W"
+stage "fig5/6 surface (head on target, analytical sigma)" sigma-robustness --config "$C" --study impairment_surface \
+  --run-dir "$R/impairment_surface" --pair-selection-mode "$PAIR_MODE" --workers "$W"
 stage "fig8 MBSTOI gain sweep" sigma-robustness --config "$C" --study gain_sweep \
   --run-dir "$R/gain_sweep" --workers "$W"
 figures
-stage "fig8 HASPI row" haspi-requirements --config "$C" --run-dir "$R" --stage gain_sweep --workers "$W"
 stage "fig7 HASPI leakage" haspi-requirements --config "$C" --run-dir "$R" --stage separator --workers "$W"
 figures
 if [ "$WITH_HASPI_TAU" = "1" ]; then
+  stage "fig8 HASPI row" haspi-requirements --config "$C" --run-dir "$R" --stage gain_sweep --workers "$W"
   stage "fig7b HASPI x tau (optional)" haspi-requirements --config "$C" --run-dir "$R" --stage estimate_delay --workers "$W"
   figures
 fi

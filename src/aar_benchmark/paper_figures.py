@@ -60,6 +60,12 @@ def _save(fig: plt.Figure, base: Path, formats: Iterable[str]) -> list[Path]:
     return paths
 
 
+def _tau_tick(value: float) -> str:
+    """τ in ms: integers as such, sample-defined values (e.g. 64 samples = 1.45 ms) to 0.01 ms."""
+    value = float(value)
+    return f"{value:g}" if np.isclose(value, round(value)) else f"{value:.2f}"
+
+
 def _sdr_label(value: float) -> str:
     return "∞" if math.isinf(float(value)) else f"{float(value):g}"
 
@@ -213,7 +219,7 @@ def fig_sigma_policy_delay(sigma_pairs: pd.DataFrame, delays_ms: Iterable[float]
         axis.scatter(np.arange(len(pivot.columns)) + 0.5, best_rows + 0.5, marker="o", s=30,
                      facecolors="none", edgecolors="white", linewidths=1.2, zorder=5)
         winners[delay] = [float(pivot.index[row]) for row in best_rows]
-        axis.set_title(f"({chr(97 + column)}) τ = {delay:g} ms", loc="left")
+        axis.set_title(f"({chr(97 + column)}) τ = {_tau_tick(delay)} ms", loc="left")
         axis.set_xlabel(SEPARATION)
         axis.set_ylabel("σ (deg)" if column == 1 else "")
         axis.tick_params(axis="y", rotation=0)
@@ -360,7 +366,7 @@ def fig_estimate_delay(surface_pairs: pd.DataFrame, highlighted: Iterable[float]
     chosen = _closest(frame["source_separation_deg"], highlighted)
     order = sorted(frame["estimate_delay_ms"].unique())
     return _degree_of_freedom_figure(frame, frame, "estimate_delay_ms", TAU, chosen, order,
-                                     lambda v: f"{v:g}",
+                                     _tau_tick,
                                      "Source-estimate delay tolerance (ideal separation, τ = 0 = ORACLE0, "
                                      f"analytical σ, G = {FROZEN_GAIN_DB:g} dB)")
 
@@ -368,14 +374,14 @@ def fig_estimate_delay(surface_pairs: pd.DataFrame, highlighted: Iterable[float]
 # --------------------------------------------------------------------------- Fig. 5
 def _sigma_star_tick(delay: float, separation: float, selection: pd.DataFrame | None) -> str:
     if selection is None:
-        return f"{delay:g}"
+        return _tau_tick(delay)
     row = selection.loc[np.isclose(selection["source_separation_deg"], separation)
                         & np.isclose(selection["estimate_delay_ms"], delay)]
     if row.empty:
-        return f"{delay:g}"
+        return _tau_tick(delay)
     if bool(row["no_reinforcement"].iloc[0]):
-        return f"{delay:g}\nnone"
-    return f"{delay:g}\n{float(row['sigma_star_deg'].iloc[0]):g}°"
+        return f"{_tau_tick(delay)}\nnone"
+    return f"{_tau_tick(delay)}\n{float(row['sigma_star_deg'].iloc[0]):g}°"
 
 
 def fig_impairment_surface(surface_pairs: pd.DataFrame, highlighted: Iterable[float],
@@ -558,7 +564,9 @@ def _haspi_gain_panels(axes, haspi_gain: pd.DataFrame, sdrs: list[float], delays
                 axis.plot(xs, mean, style, marker="o", markersize=3, linewidth=1.5, color=palette[profile],
                           label=f"{profile}, {variant}")
         axis.axhline(0.0, **ZERO_LINE)
-        axis.set_xticks(delays, [f"{v:g}" for v in delays])
+        axis.set_xticks(delays, [_tau_tick(v) for v in delays])
+        if len(delays) > 1 and np.min(np.diff(delays)) < 0.06 * (max(delays) - min(delays)):
+            axis.tick_params(axis="x", labelrotation=90)  # dense sample-defined τ grid
         axis.set_xlabel(TAU)
         axis.set_title(f"({chr(97 + first_letter + index)}) HASPI, leakage SDR {_sdr_label(sdr)} dB",
                        loc="left")
@@ -619,7 +627,9 @@ def fig_gain_ceiling(gain_pairs: pd.DataFrame, haspi_gain: pd.DataFrame | None =
             axis.plot(xs, mean, "--" if level == "only" else "-", marker="o", markersize=3.5,
                       linewidth=2.4 if frozen else 1.6, color=palette[level], label=label)
         axis.axhline(0.0, **ZERO_LINE)
-        axis.set_xticks(delays, [f"{v:g}" for v in delays])
+        axis.set_xticks(delays, [_tau_tick(v) for v in delays])
+        if len(delays) > 1 and np.min(np.diff(delays)) < 0.06 * (max(delays) - min(delays)):
+            axis.tick_params(axis="x", labelrotation=90)  # dense sample-defined τ grid
         axis.set_xlabel(TAU)
         axis.set_title(f"({chr(97 + index)}) Leakage SDR {_sdr_label(sdr)} dB", loc="left")
     axes[0][0].set_ylabel("ΔMBSTOI vs. UNPROC")
@@ -651,7 +661,7 @@ def build_paper_figures(run_dir: Path, destination: Path, *, sigma_run: Path | N
                         fig2_delays_ms: tuple[float, ...] = (0.0, 5.0, 10.0),
                         formats: tuple[str, ...] = ("png", "pdf"),
                         frozen_gain_db: float = FROZEN_GAIN_DB,
-                        fig4_source: str = "surface") -> list[Path]:
+                        fig4_source: str = "surface", with_haspi_tau: bool = False) -> list[Path]:
     """Build the manuscript and supplementary figures from existing metric tables.
 
     ``run_dir`` holds the campaign stages (envelope, separator SDR, control
@@ -672,7 +682,7 @@ def build_paper_figures(run_dir: Path, destination: Path, *, sigma_run: Path | N
         return _build_paper_figures(run_dir, destination, sigma_run=sigma_run, surface_run=surface_run,
                                     delay_run=delay_run, haspi_run=haspi_run, gain_run=gain_run, hrir=hrir,
                                     separations=separations, fig2_delays_ms=fig2_delays_ms, formats=formats,
-                                    fig4_source=fig4_source)
+                                    fig4_source=fig4_source, with_haspi_tau=with_haspi_tau)
     finally:
         FROZEN_GAIN_DB = previous_gain
 
@@ -681,7 +691,7 @@ def _build_paper_figures(run_dir: Path, destination: Path, *, sigma_run: Path | 
                          surface_run: Path | None, delay_run: Path | None, haspi_run: Path | None,
                          gain_run: Path | None, hrir: str | None, separations: tuple[float, ...],
                          fig2_delays_ms: tuple[float, ...], formats: tuple[str, ...],
-                         fig4_source: str = "surface") -> list[Path]:
+                         fig4_source: str = "surface", with_haspi_tau: bool = False) -> list[Path]:
     _style()
     destination.mkdir(parents=True, exist_ok=True)
     supplementary = destination / "supplementary"
@@ -730,7 +740,10 @@ def _build_paper_figures(run_dir: Path, destination: Path, *, sigma_run: Path | 
 
     if gain_run is not None:
         gain = _read(gain_run / "metrics" / "sigma_robustness_pair_scores.csv")
-        haspi_gain = _read((haspi_run or run_dir) / "metrics" / "haspi_gain_sweep_pair_scores.csv")
+        # HASPI only where tau = 0 (DECISOES_2026-12-09, sec. 5): Fig. 8 is MBSTOI only;
+        # with_haspi_tau=True restores the HASPI row (and Fig. 7b) for older campaigns.
+        haspi_gain = (_read((haspi_run or run_dir) / "metrics" / "haspi_gain_sweep_pair_scores.csv")
+                      if with_haspi_tau else None)
         if haspi_gain is not None:
             haspi_gain = _primary(haspi_gain, hrir)
         if gain is not None and "maximum_gain_db" in gain:
@@ -747,7 +760,8 @@ def _build_paper_figures(run_dir: Path, destination: Path, *, sigma_run: Path | 
             haspi_separator, "separator_sdr_db", SDR, _sdr_order(haspi_separator["separator_sdr_db"]),
             _sdr_label, f"Leakage tolerance, HASPI, τ = 0 ({HASPI_PROFILE_NOTE})"),
             destination / "fig07_haspi_separator_sdr", formats)
-    haspi_delay = _read((haspi_run or run_dir) / "metrics" / "haspi_estimate_delay_pair_scores.csv")
+    haspi_delay = (_read((haspi_run or run_dir) / "metrics" / "haspi_estimate_delay_pair_scores.csv")
+                   if with_haspi_tau else None)
     if haspi_delay is not None:
         haspi_delay = _primary(haspi_delay, hrir)
         outputs += _save(fig_haspi_degree_of_freedom(

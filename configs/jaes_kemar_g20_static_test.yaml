@@ -2,7 +2,7 @@
 # [-separation/2, +separation/2]) for figs. 5, 6 and 8 (MBSTOI), to compare with
 # outputs/jaes_kemar_g20_001/paper_figures_g20. Identical to jaes_kemar_g20.yaml
 # otherwise (frozen manifest, G = 20 dB, same tau/leakage/G grids, 3 dyads,
-# reuse_sigma_validation as the g20_001 runs).
+# reuse_sigma_validation as the g20_001 runs). MBSTOI gridcoarseness 1 (g20_001 used 10).
 # G = 20 dB variant of configs/jaes_kemar.yaml (decided 2026-12-08): the fixed
 # reinforcement ceiling of figs. 2, 5, 6, 7 and 8 is 20 dB instead of 10 dB.
 # Differences from jaes_kemar.yaml:
@@ -96,7 +96,8 @@ sigma_intelligibility:
   geometric_top_k: 3
   fixed_sigma_values_deg: []
   evaluation_duration_s: 2.0
-  mbstoi_grid_coarseness: 10
+  # 1 = pyclarity default, as in Brian's separator pipeline (João, 09/12: also in this test).
+  mbstoi_grid_coarseness: 1
   practical_equivalence_margin: 0.01
   bootstrap_samples: 5000
   bootstrap_seed: 20261203

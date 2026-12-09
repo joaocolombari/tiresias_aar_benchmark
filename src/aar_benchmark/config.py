@@ -44,9 +44,36 @@ def _positive(value: Any, name: str) -> float:
 ROBUSTNESS_STUDIES = ("sigma_robustness", "impairment_surface", "delay_surface", "gain_sweep")
 
 
+# Delay grids may be given in samples at audio.sample_rate_hz (no rounding):
+# block key in samples -> key in ms that the parsers read.
+DELAY_SAMPLE_KEYS = {"estimate_delays_samples": "estimate_delays_ms", "delay_samples": "delay_ms"}
+
+
+def _delays_in_samples_to_ms(raw: Any) -> Any:
+    """Rewrite every *_samples delay grid of the YAML into its ms key (exact sample counts)."""
+    if not isinstance(raw, dict):
+        return raw
+    rate = float((raw.get("audio") or {}).get("sample_rate_hz", 0) or 0)
+    for name, block in raw.items():
+        if not isinstance(block, dict):
+            continue
+        for samples_key, ms_key in DELAY_SAMPLE_KEYS.items():
+            if samples_key not in block:
+                continue
+            if ms_key in block:
+                raise ConfigError(f"{name}: give {samples_key} or {ms_key}, not both")
+            if rate <= 0:
+                raise ConfigError(f"{name}.{samples_key} needs audio.sample_rate_hz")
+            values = block.pop(samples_key)
+            if not isinstance(values, list) or any(int(v) != v or v < 0 for v in values):
+                raise ConfigError(f"{name}.{samples_key} must be a list of non-negative integers")
+            block[ms_key] = [int(v) * 1000.0 / rate for v in values]
+    return raw
+
+
 def load_config(path: str | Path) -> BenchmarkConfig:
     config = _load_config(path)
-    raw = yaml.safe_load(Path(path).resolve().read_text(encoding="utf-8")) or {}
+    raw = _delays_in_samples_to_ms(yaml.safe_load(Path(path).resolve().read_text(encoding="utf-8")) or {})
     blocks = {}
     for name in ROBUSTNESS_STUDIES:
         blocks[name] = _parse_sigma_robustness(
@@ -60,7 +87,7 @@ def load_config(path: str | Path) -> BenchmarkConfig:
 
 def _load_config(path: str | Path) -> BenchmarkConfig:
     config_path = Path(path).resolve()
-    raw = yaml.safe_load(config_path.read_text(encoding="utf-8"))
+    raw = _delays_in_samples_to_ms(yaml.safe_load(config_path.read_text(encoding="utf-8")))
     root = _mapping(raw, "configuration")
     paths = _mapping(root.get("paths"), "paths")
     audio = _mapping(root.get("audio"), "audio")
