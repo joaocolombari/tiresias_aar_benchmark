@@ -124,6 +124,10 @@ class HaspiRequirementsConfig:
     # the gain_sweep block, head toward the target). Empty: the frozen
     # attention.maximum_gain_db only.
     gain_sweep_gains_db: tuple[float, ...] = ()
+    # HASPI level-control variants computed per signal: raw = HASPI(target, y),
+    # A = level-matched output HASPI(target, k y), B = HASPI(target, u / k).
+    # Leaving out A (João, 09/12) saves a third of the calls; A columns are NaN.
+    level_variants: tuple[str, ...] = ("raw", "A", "B")
 
 
 @dataclass(frozen=True)

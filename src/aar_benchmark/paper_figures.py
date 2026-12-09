@@ -476,7 +476,9 @@ def fig_haspi_degree_of_freedom(pairs: pd.DataFrame, x: str, x_label: str, x_ord
     present, and the raw distance from ORACLE0. Values averaged over the
     evaluated separations (the largest between-separation SD is reported).
     """
-    variants = [(column, label) for column, label in HASPI_VARIANTS if column in pairs]
+    # Variants not computed (e.g. A when haspi_requirements.level_variants omits it) are NaN.
+    variants = [(column, label) for column, label in HASPI_VARIANTS
+                if column in pairs and pairs[column].notna().any()]
     columns = [column for column, _ in variants]
     frame = pairs.assign(delta_vs_oracle0=-pairs["haspi_loss_vs_ideal_mean"])
     extra = ["output_level_gain_db"] if "output_level_gain_db" in frame else []

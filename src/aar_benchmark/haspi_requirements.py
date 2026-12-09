@@ -73,6 +73,10 @@ HASPI_LEVEL_CONTROL_VERSION = 1
 LEVEL_VARIANTS = ("raw", "A", "B")
 
 
+def _level_variants(config: BenchmarkConfig) -> tuple[str, ...]:
+    return tuple(getattr(config.haspi_requirements, "level_variants", LEVEL_VARIANTS))
+
+
 def pooled_rms(signal: np.ndarray) -> float:
     """RMS over both ears together (one scalar per binaural signal)."""
     return float(np.sqrt(np.mean(np.asarray(signal, dtype=float) ** 2)))
@@ -121,10 +125,15 @@ def haspi_level_bundle(
                 progress(2)
             return values
         raw = score(signal)
+        variants = _level_variants(config)
         if is_unprocessed:
             result[profile] = {"raw": raw, "A": raw, "B": raw}
         else:
-            result[profile] = {"raw": raw, "A": score(k * signal), "B": score(unprocessed / k)}
+            missing = {key: math.nan for key in raw}
+            result[profile] = {
+                "raw": raw,
+                "A": score(k * signal) if "A" in variants else dict(missing),
+                "B": score(unprocessed / k) if "B" in variants else dict(missing)}
     return k, result
 
 
@@ -625,7 +634,7 @@ def _checkpoint_token(
         }
     # Level-control variants are part of every condition table (cache key).
     scientific_settings["level_control"] = {"version": HASPI_LEVEL_CONTROL_VERSION,
-                                            "variants": LEVEL_VARIANTS}
+                                            "variants": _level_variants(config)}
     digest = fingerprint(scientific_settings)[:16]
     return f"{kind}__{pair.pair_id}__{hrir.label.replace(':', '_')}__{digest}"
 
@@ -669,21 +678,21 @@ def _call_count(
         if kind == "gain_sweep":
             side_count = len(unique_mirrored_sides(separation, config.gain_sweep.interferer_sides))
             grid = len(config.gain_sweep.estimate_delays_ms) * len(config.gain_sweep.leakage_sdr_db)
-            total += side_count * (1 + 3 * grid * len(haspi_gain_sweep_gains(config)))
+            total += side_count * (1 + len(_level_variants(config)) * grid * len(haspi_gain_sweep_gains(config)))
             continue
         side_count = len(unique_mirrored_sides(separation, settings.interferer_sides))
         if kind == "control":
             others = 1 + sum(not np.isclose(delay, 0.0)
                              for delay in config.haspi_requirements.control_delays_ms)
-            total += side_count * len(config.haspi_requirements.angular_velocities_deg_s) * (1 + 3 * others)
+            total += side_count * len(config.haspi_requirements.angular_velocities_deg_s) * (1 + len(_level_variants(config)) * others)
         elif kind == "estimate_delay":
             delays = config.haspi_requirements.estimate_delays_ms
             others = 1 + sum(not np.isclose(d, 0.0) for d in delays)
-            total += side_count * (1 + 3 * others)
+            total += side_count * (1 + len(_level_variants(config)) * others)
         else:
             values = (sdr_values or {}).get(float(separation), ())
             others = 1 + sum(np.isfinite(value) for value in values)
-            total += side_count * (1 + 3 * others)
+            total += side_count * (1 + len(_level_variants(config)) * others)
     return total * profile_ears
 
 

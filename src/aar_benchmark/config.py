@@ -409,6 +409,10 @@ def _load_config(path: str | Path) -> BenchmarkConfig:
     )
     if not haspi_profiles or any(not value for value in haspi_profiles):
         raise ConfigError("haspi_requirements.profiles cannot be empty")
+    haspi_level_variants = tuple(str(v) for v in haspi.get("level_variants", ["raw", "A", "B"]))
+    if "raw" not in haspi_level_variants or set(haspi_level_variants) - {"raw", "A", "B"} or len(
+            set(haspi_level_variants)) != len(haspi_level_variants):
+        raise ConfigError("haspi_requirements.level_variants: unique values of raw, A, B including raw")
     if len(set(haspi_profiles)) != len(haspi_profiles):
         raise ConfigError("haspi_requirements.profiles must be unique")
     presentation_level = float(haspi.get("presentation_level_db_spl", 65.0))
@@ -579,6 +583,7 @@ def _load_config(path: str | Path) -> BenchmarkConfig:
             workers=haspi_workers,
             estimate_delays_ms=haspi_estimate_delays,
             gain_sweep_gains_db=haspi_gain_sweep_gains,
+            level_variants=haspi_level_variants,
         ),
     )
 

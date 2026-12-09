@@ -140,7 +140,9 @@ system_requirements:
 haspi_requirements:
   enabled: true
   audiogram_csv: "../src/aar_benchmark/resources/bisgaard_2010_audiograms.csv"
-  profiles: [NH, N1, N3, N5, S1, S2]
+  # 09/12 (João): three Bisgaard profiles; no level-matched output (variant A).
+  profiles: [NH, N3, S2]
+  level_variants: [raw, B]
   presentation_level_db_spl: 65
   # grid of 09/12 (João): coarser, smooth colour maps (fig. 6, HASPI x leakage)
   source_separations_deg: [10, 20, 40, 60, 80, 100, 120, 140, 160, 180]

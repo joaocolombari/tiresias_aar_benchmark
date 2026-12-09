@@ -143,3 +143,23 @@ def test_haspi_figures_show_variants(tmp_path, monkeypatch):
     names = {path.name for path in outputs}
     assert {"figS_haspi_estimate_delay.png", "fig07_gain_ceiling.png",
             "figS_haspi_gain_ceiling_levelmatched.png"} <= names
+
+
+def test_level_variants_without_a_skip_its_calls(tmp_path):
+    """level_variants = (raw, B): no HASPI(k y) call, A columns NaN, raw/B unchanged."""
+    config, _, _ = _config(tmp_path)
+    audiograms = load_bisgaard_audiograms(AUDIOGRAMS, ("NH", "N3"))
+    target, unprocessed, output = _signals()
+    calls = []
+    _, full = haspi_level_bundle(target, unprocessed, output, config, audiograms, _fake_haspi,
+                                 progress=calls.append)
+    reduced_config = replace(config, haspi_requirements=replace(
+        config.haspi_requirements, level_variants=("raw", "B")))
+    reduced_calls = []
+    _, reduced = haspi_level_bundle(target, unprocessed, output, reduced_config, audiograms, _fake_haspi,
+                                    progress=reduced_calls.append)
+    assert len(reduced_calls) == 2 * len(calls) // 3
+    for profile in audiograms:
+        assert reduced[profile]["raw"] == full[profile]["raw"]
+        assert reduced[profile]["B"] == full[profile]["B"]
+        assert all(np.isnan(v) for v in reduced[profile]["A"].values())
