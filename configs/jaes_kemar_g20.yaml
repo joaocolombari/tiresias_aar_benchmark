@@ -48,7 +48,9 @@ speech:
   # its first sample (option B); built by scripts/build_brian_scene_manifest.py.
   # Pairs come from this file whatever complete_cycles or other selection flags say.
   # Previous manifest (p098/p097 + local_001 dyad_02/03): manifests/jaes_kemar_g20_speech.json.
-  frozen_manifest: manifests/jaes_kemar_g20_brian_batch1_speech.json
+  # 09/12 evening (João): six speaker-disjoint dyads = batch 1 + p090-p091,
+  # p092-p093, p094-p095 (every validation speaker once).
+  frozen_manifest: manifests/jaes_kemar_g20_brian_val6_speech.json
   speakers:
     train: 2
     validation: 2
@@ -91,7 +93,7 @@ sigma_intelligibility:
   # regular only (09/12), must match system_requirements.speech_styles.
   speech_styles: [regular]
   # Three fixed speaker dyads; styles are repeated measures within each dyad.
-  pairs_per_style: 3
+  pairs_per_style: 6
   pair_selection_mode: reuse_sigma_validation
   head_angle_step_deg: 4
   interferer_sides: [-1, 1]
@@ -119,7 +121,7 @@ system_requirements:
   # 09/12 (João): regular style only (as the MBSTOI figures and Brian's scenes);
   # these dyads feed the HASPI stages (fig. 6).
   speech_styles: [regular]
-  pairs_per_style: 3
+  pairs_per_style: 6
   evaluation_duration_s: 4.0
   # 09/12 (João): coarse grid as the surface (control-path supplementary figures),
   # plus 30 deg because the HASPI separations (30, 60, 90, 120, 180) must be a subset.
@@ -170,7 +172,7 @@ sigma_robustness:
   # Fig. 2: absolute sigma grid (as the Delta-TIR operating map) x tau.
   enabled: true
   speech_styles: [regular]
-  pairs_per_style: 3
+  pairs_per_style: 6
   pair_selection_mode: reuse_sigma_validation
   evaluation_duration_s: 4.0
   # grid of 09/12 (João): coarser, smooth colour maps
@@ -197,7 +199,7 @@ impairment_surface:
   # Fig. 5 states the limitation in its title.
   enabled: true
   speech_styles: [regular]
-  pairs_per_style: 3
+  pairs_per_style: 6
   pair_selection_mode: speaker_disjoint
   evaluation_duration_s: 4.0
   # grid of 09/12 (João): coarser, smooth colour maps
@@ -221,7 +223,7 @@ gain_sweep:
   # the direct path at G = 20 dB. Grid agreed 08/12: lines figure only (fig08), closed fit shown dashed.
   enabled: true
   speech_styles: [regular]
-  pairs_per_style: 3
+  pairs_per_style: 6
   pair_selection_mode: reuse_sigma_validation
   evaluation_duration_s: 4.0
   source_separations_deg: [10, 20, 30, 40, 50, 60, 70, 80, 90, 100, 110, 120, 130, 140, 150, 160, 170, 180]

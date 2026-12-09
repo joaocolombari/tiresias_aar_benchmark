@@ -27,7 +27,13 @@ BRIAN_BATCH1 = {
     "dyad_02": ("p098/sentences_22_regular.wav", "p099/rainbow_01_regular.wav"),
     "dyad_03": ("p100/rainbow_06_regular.wav", "p101/sentences_20_regular.wav"),
 }
-MANIFESTS = {"jaes_kemar_g20.yaml": ("jaes_kemar_g20_brian_batch1_speech.json", BRIAN_BATCH1)}
+BRIAN_VAL6 = {
+    **BRIAN_BATCH1,
+    "dyad_04": ("p090/rainbow_03_regular.wav", "p091/rainbow_07_regular.wav"),
+    "dyad_05": ("p092/sentences_22_regular.wav", "p093/sentences_02_regular.wav"),
+    "dyad_06": ("p094/rainbow_01_regular.wav", "p095/rainbow_02_regular.wav"),
+}
+MANIFESTS = {"jaes_kemar_g20.yaml": ("jaes_kemar_g20_brian_val6_speech.json", BRIAN_VAL6)}
 
 
 def _config(name: str):
@@ -58,9 +64,9 @@ def test_complete_cycles_cannot_change_frozen_pairs():
     selected = []
     for flag in (True, False):
         toggled = replace(config, system_requirements=replace(config.system_requirements, complete_cycles=flag))
-        selected.append(select_ears_style_pairs(toggled, styles, 3))
+        selected.append(select_ears_style_pairs(toggled, styles, config.sigma_intelligibility.pairs_per_style))
     assert selected[0] == selected[1]
-    assert len(selected[0]) == 3 * len(styles)
+    assert len(selected[0]) == config.sigma_intelligibility.pairs_per_style * len(styles)
 
 
 def test_frozen_dyad_03_equals_unfrozen_selection(tmp_path):
