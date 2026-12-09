@@ -214,9 +214,9 @@ def _absolute_grid(frame: pd.DataFrame) -> pd.DataFrame:
 
 
 def fig_sigma_policy_delay(sigma_pairs: pd.DataFrame, delays_ms: Iterable[float]) -> plt.Figure:
-    """(a) analytical (ΔTIR) width vs. the MBSTOI-best width at τ = 0;
-    (b-d) ΔMBSTOI vs. UNPROC over sigma x separation for each estimate delay,
-    in the layout of the ΔTIR operating map (circles: MBSTOI-best width)."""
+    """ΔMBSTOI vs. UNPROC over sigma x separation, one panel per estimate delay
+    (circles: MBSTOI-best width; dashed: analytical width). The former width-policy
+    panel (a) was dropped as redundant with the maps (João, 09/12)."""
     frame = _frozen_protocol(sigma_pairs)
     frame = frame.loc[np.isinf(frame["separator_sdr_db"])].copy()
     frame["delta"] = frame["angular_mean_mbstoi"] - frame["angular_mean_mbstoi_unprocessed"]
@@ -226,11 +226,12 @@ def fig_sigma_policy_delay(sigma_pairs: pd.DataFrame, delays_ms: Iterable[float]
     separations = sorted(frame["source_separation_deg"].unique())
     values = means.loc[means.index.get_level_values(0).isin(delays)]
     norm = Normalize(vmin=float(values.min()), vmax=float(values.max()))
-    fig, axes = plt.subplots(1, 1 + len(delays), figsize=(4.2 * (1 + len(delays)) + 1.0, 5.4),
-                             constrained_layout=True, gridspec_kw={"width_ratios": [1.0] + [1.15] * len(delays)})
+    fig, axes = plt.subplots(1, len(delays), figsize=(4.8 * len(delays) + 1.0, 5.4),
+                             constrained_layout=True, squeeze=False)
+    axes = axes[0]
     winners = {}
     sigma_range = (float(frame["sigma_key"].min()), float(frame["sigma_key"].max()))
-    for column, delay in enumerate(delays, start=1):
+    for column, delay in enumerate(delays):
         pivot = means.loc[delay].unstack("source_separation_deg").sort_index()
         sigmas, seps = pivot.index.to_numpy(float), pivot.columns.to_numpy(float)
         axis = axes[column]
@@ -246,25 +247,13 @@ def fig_sigma_policy_delay(sigma_pairs: pd.DataFrame, delays_ms: Iterable[float]
         axis.set_ylim(*sigma_range)
         axis.set_title(f"({chr(97 + column)}) τ = {_tau_tick(delay)} ms", loc="left")
         axis.set_xlabel(SEPARATION)
-        axis.set_ylabel("σ (deg)" if column == 1 else "")
+        axis.set_ylabel("σ (deg)" if column == 0 else "")
         axis.tick_params(axis="y", rotation=0)
         axis.grid(False)
-    fig.colorbar(ScalarMappable(norm=norm, cmap="mako"), ax=axes[1:].tolist(), shrink=0.85,
+    fig.colorbar(ScalarMappable(norm=norm, cmap="mako"), ax=axes.tolist(), shrink=0.85,
                  label="Angular-mean ΔMBSTOI vs. UNPROC (mean over dyads)")
-    axes[1].annotate("circles: MBSTOI-best σ; dashed: analytical σ", (0.02, 0.98), xycoords="axes fraction",
+    axes[0].annotate("circles: MBSTOI-best σ; dashed: analytical σ", (0.02, 0.98), xycoords="axes fraction",
                      va="top", fontsize=7.5, color="white")
-    fine = np.linspace(min(separations), max(separations), 200)
-    palette = sns.color_palette("colorblind")
-    axes[0].plot(fine, [analytical_optimal_sigma_deg(float(v)) for v in fine], color=palette[0],
-                 label="Analytical σ (ΔTIR optimum)")
-    if delays and np.isclose(delays[0], 0.0):
-        axes[0].plot(separations, winners[delays[0]], linestyle="none", marker="x", markersize=7,
-                     markeredgewidth=1.8, color=palette[1], label="MBSTOI-best σ, τ = 0 ms")
-    axes[0].set_ylim(*sigma_range)  # same sigma scale as the maps
-    axes[0].set_title("(a) Width policy", loc="left")
-    axes[0].set_xlabel(SEPARATION)
-    axes[0].set_ylabel("σ (deg)")
-    axes[0].legend()
     fig.suptitle("Attention width: controller optimum and predicted intelligibility under estimate delay "
                  f"(G = {FROZEN_GAIN_DB:g} dB)", fontsize=11)
     return fig
