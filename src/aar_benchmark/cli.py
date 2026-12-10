@@ -161,6 +161,8 @@ def _parser() -> argparse.ArgumentParser:
     paper_parser.add_argument("--fig2-delays", nargs="+", type=float, default=[0.0, 5.0, 10.0])
     paper_parser.add_argument("--frozen-gain-db", type=float, default=20.0,
                               help="gain ceiling G of the fixed-gain figures (2, 5, 6, 7, 8)")
+    paper_parser.add_argument("--uncertainty", choices=["sem", "sd"], default="sem",
+                              help="shaded band of the line figures: ±1 SEM (default) or ±1 SD across dyads")
     paper_parser.add_argument("--with-haspi-tau", action="store_true",
                               help="also draw HASPI against tau (Fig. 8 HASPI row, Fig. 7b); dropped by "
                                    "DECISOES_2026-12-09 sec. 5, kept for older campaigns")
@@ -450,7 +452,7 @@ def main(argv: list[str] | None = None) -> None:
                 hrir=args.hrir, separations=tuple(args.separations),
                 fig2_delays_ms=tuple(args.fig2_delays), formats=tuple(args.formats),
                 frozen_gain_db=args.frozen_gain_db, fig4_source=args.fig4_source,
-                with_haspi_tau=args.with_haspi_tau)
+                with_haspi_tau=args.with_haspi_tau, uncertainty=args.uncertainty)
             print(json.dumps([str(p) for p in paths], indent=2))
         elif args.command == "hrir-preflight":
             from .hrir_preflight import inspect_sofa, preflight

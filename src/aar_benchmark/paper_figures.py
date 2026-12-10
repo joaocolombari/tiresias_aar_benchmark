@@ -46,6 +46,27 @@ ZERO_LINE = {"color": "0.35", "linewidth": 0.8, "linestyle": "--"}
 # Fixed gain ceiling G (dB) of figs. 2, 5, 6, 7 and 8 (raised from 10 to 20 dB on
 # 2026-12-08); build_paper_figures(frozen_gain_db=...) overrides it per call.
 FROZEN_GAIN_DB = 20.0
+# Shaded band of the line figures (João, 10/12): "sem" = ±1 standard error of the
+# mean across dyads (default), "sd" = ±1 standard deviation across dyads.
+# build_paper_figures(uncertainty=...) overrides it per call.
+UNCERTAINTY = "sem"
+_BAND_N: list[int] = []
+
+
+def _band(std: np.ndarray, count: np.ndarray) -> np.ndarray:
+    """Half-width of the shaded band from the per-point SD and dyad count."""
+    std, count = np.asarray(std, dtype=float), np.asarray(count, dtype=float)
+    if count.size:
+        _BAND_N.append(int(np.nanmax(count)))
+    half = std / np.sqrt(count) if UNCERTAINTY == "sem" else std
+    return np.nan_to_num(half)
+
+
+def _band_note() -> str:
+    """Caption for the bands drawn since the last call, e.g. "±1 SEM across dyads (n = 6)"."""
+    n = max(_BAND_N) if _BAND_N else 0
+    _BAND_N.clear()
+    return f"bands: ±1 {'SEM' if UNCERTAINTY == 'sem' else 'SD'} across dyads (n = {n})"
 HASPI_PROFILE_NOTE = "Bisgaard audiogram profiles, no fitting"
 
 
@@ -128,7 +149,7 @@ def _line_with_band(axis, frame: pd.DataFrame, x: str, y: str, hue: str, order: 
         order_index = np.argsort(np.asarray(xs, dtype=float))
         xs = np.asarray(xs, dtype=float)[order_index]
         mean = stats["mean"].to_numpy(float)[order_index]
-        spread = np.nan_to_num(stats["std"].to_numpy(float)[order_index])
+        spread = _band(stats["std"].to_numpy(float)[order_index], stats["count"].to_numpy(float)[order_index])
         axis.fill_between(xs, mean - spread, mean + spread, color=palette[level], alpha=0.18, linewidth=0)
         axis.plot(xs, mean, marker="o", color=palette[level], label=label_fn(level))
 
@@ -321,7 +342,7 @@ def _degree_of_freedom_figure(lines: pd.DataFrame, grid: pd.DataFrame, x: str, x
     axes[1].set_xlabel(x_label)
     axes[1].set_ylabel(SEPARATION)
     axes[1].set_title("(b) Distance from ORACLE0", loc="left")
-    fig.suptitle(title, fontsize=11)
+    fig.suptitle(f"{title}\n{_band_note()}", fontsize=11)
     return fig
 
 
@@ -542,7 +563,7 @@ def fig_haspi_degree_of_freedom(pairs: pd.DataFrame, x: str, x_label: str, x_ord
         gains = over_separation["output_level_gain_db"]
         level = f"\noutput level change −20log10 k: {gains.min():+.1f} to {gains.max():+.1f} dB"
     fig.suptitle(f"{title} | G = {FROZEN_GAIN_DB:g} dB | mean over angular separations "
-                 f"(max SD across separations {worst:.3f}){level}", fontsize=10)
+                 f"(max SD across separations {worst:.3f}){level}\n{_band_note()}", fontsize=10)
     return fig
 
 
@@ -601,9 +622,9 @@ def _haspi_gain_panels(axes, haspi_gain: pd.DataFrame, sdrs: list[float], delays
                             (np.isinf(part["separator_sdr_db"]) & math.isinf(sdr))]
             for profile in profiles:
                 stats = part.loc[part["audiogram"] == profile].groupby("estimate_delay_ms")[column].agg(
-                    ["mean", "std"]).sort_index()
+                    ["mean", "std", "count"]).sort_index()
                 xs, mean = stats.index.to_numpy(float), stats["mean"].to_numpy(float)
-                spread = np.nan_to_num(stats["std"].to_numpy(float))
+                spread = _band(stats["std"].to_numpy(float), stats["count"].to_numpy(float))
                 axis.fill_between(xs, mean - spread, mean + spread, color=palette[profile], alpha=0.08,
                                   linewidth=0)
                 axis.plot(xs, mean, style, marker="o", markersize=3, linewidth=1.5, color=palette[profile],
@@ -628,7 +649,7 @@ def fig_haspi_gain_ceiling_levelmatched(haspi_gain: pd.DataFrame) -> plt.Figure:
     _haspi_gain_panels(axes[0], haspi_gain, sdrs, delays,
                        [("haspi_levelmatched_gain_over_unprocessed_mean", "-", "A")], 0)
     fig.suptitle(f"HASPI level-matched (A: HASPI(k·y) − HASPI(u)) against τ, G = {FROZEN_GAIN_DB:g} dB, "
-                 "head toward the target", fontsize=10)
+                 f"head toward the target\n{_band_note()}", fontsize=10)
     return fig
 
 
@@ -636,7 +657,7 @@ def fig_gain_ceiling(gain_pairs: pd.DataFrame, haspi_gain: pd.DataFrame | None =
     """ΔMBSTOI vs. UNPROC against τ, one line per gain ceiling G, one panel per leakage SDR.
 
     The reinforcement-only scene (direct path removed, closed fit) is drawn dashed.
-    Separations are averaged; the band is the SD across dyads and the title reports
+    Separations are averaged; the band is ±1 SEM (or SD, see UNCERTAINTY) across dyads and the title reports
     the largest SD across separations of the dyad-mean cell.
     """
     frame = gain_pairs.loc[np.isclose(gain_pairs["sigma_multiplier"], 1.0)].copy()
@@ -662,9 +683,9 @@ def fig_gain_ceiling(gain_pairs: pd.DataFrame, haspi_gain: pd.DataFrame | None =
                          (np.isinf(dyads["separator_sdr_db"]) & math.isinf(sdr))]
         for level in order:
             stats = part.loc[part["ceiling"] == level].groupby("estimate_delay_ms")["delta_vs_unprocessed"].agg(
-                ["mean", "std"]).sort_index()
+                ["mean", "std", "count"]).sort_index()
             xs, mean = stats.index.to_numpy(float), stats["mean"].to_numpy(float)
-            spread = np.nan_to_num(stats["std"].to_numpy(float))
+            spread = _band(stats["std"].to_numpy(float), stats["count"].to_numpy(float))
             frozen = level != "only" and np.isclose(float(level), FROZEN_GAIN_DB)
             label = ("reinforcement only (closed fit)" if level == "only"
                      else f"G = {level} dB" + (" (frozen)" if frozen else ""))
@@ -690,7 +711,7 @@ def fig_gain_ceiling(gain_pairs: pd.DataFrame, haspi_gain: pd.DataFrame | None =
                   + ", ".join(f"{v:g}" for v in sorted(haspi_gain['source_separation_deg'].unique())) + " deg"
                   if haspi_gain is not None else "")
     fig.suptitle(f"Gain ceiling G against the source-estimate delay budget (mean over separations{spread_note})"
-                 f"{haspi_note}", fontsize=10)
+                 f"{haspi_note}\n{_band_note()}", fontsize=10)
     return fig
 
 
@@ -706,7 +727,8 @@ def build_paper_figures(run_dir: Path, destination: Path, *, sigma_run: Path | N
                         fig2_delays_ms: tuple[float, ...] = (0.0, 5.0, 10.0),
                         formats: tuple[str, ...] = ("png", "pdf"),
                         frozen_gain_db: float = FROZEN_GAIN_DB,
-                        fig4_source: str = "surface", with_haspi_tau: bool = False) -> list[Path]:
+                        fig4_source: str = "surface", with_haspi_tau: bool = False,
+                        uncertainty: str = UNCERTAINTY) -> list[Path]:
     """Build the manuscript and supplementary figures from existing metric tables.
 
     ``run_dir`` holds the campaign stages (envelope, separator SDR, control
@@ -721,8 +743,12 @@ def build_paper_figures(run_dir: Path, destination: Path, *, sigma_run: Path | N
     """
     if fig4_source not in {"surface", "separator_sdr"}:
         raise ValueError(f"fig4_source must be 'surface' or 'separator_sdr', not {fig4_source!r}")
-    global FROZEN_GAIN_DB
+    if uncertainty not in {"sem", "sd"}:
+        raise ValueError(f"uncertainty must be 'sem' or 'sd', not {uncertainty!r}")
+    global FROZEN_GAIN_DB, UNCERTAINTY
     previous_gain, FROZEN_GAIN_DB = FROZEN_GAIN_DB, float(frozen_gain_db)
+    previous_band, UNCERTAINTY = UNCERTAINTY, uncertainty
+    _BAND_N.clear()
     try:
         return _build_paper_figures(run_dir, destination, sigma_run=sigma_run, surface_run=surface_run,
                                     delay_run=delay_run, haspi_run=haspi_run, gain_run=gain_run, hrir=hrir,
@@ -730,6 +756,7 @@ def build_paper_figures(run_dir: Path, destination: Path, *, sigma_run: Path | N
                                     fig4_source=fig4_source, with_haspi_tau=with_haspi_tau)
     finally:
         FROZEN_GAIN_DB = previous_gain
+        UNCERTAINTY = previous_band
 
 
 def _build_paper_figures(run_dir: Path, destination: Path, *, sigma_run: Path | None,
