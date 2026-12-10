@@ -33,3 +33,4 @@ checkpoints/
 *.key
 credentials*
 secrets*
+docs/jaes/review/complementary_search/*.pdf

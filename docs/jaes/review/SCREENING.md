@@ -2,29 +2,59 @@
 
 ## Decision in one paragraph
 
-The combined search is useful, but most of its records do not answer the paper's question. After deduplication, 342 records were screened. 19 were retained as core evidence and 8 as supporting evidence. The remaining 315 were excluded. The immediate reading set is the 14 priority-A records below; priority B is for gaps and interpretation, and priority C is reference-only.
+The review combines two database queries run in Web of Science and Scopus. Query 1 covers work that uses the AAR or augmented-hearing vocabulary. Query 2 covers listener-steered hearing devices (head orientation, gaze or decoded attention driving gain, beamforming or extraction) that usually never use the term "augmented reality". After deduplication within and across queries, 412 unique records were screened. 33 were retained as core evidence and 21 as supporting evidence; the other 358 were excluded. The 24 priority-A records below are the reading set; all of them were read in full in `FULL_TEXT_REVIEW.md`. Priority B is for gaps and interpretation, and priority C is reference-only.
 
-This is intentionally strict. A paper was not retained merely because it describes a technology used somewhere in the pipeline. For example, generic binaural rendering, room-response generation, hear-through equalization, or audio coding does not become part of the review unless it helps answer the source-remixing or separator-requirement question.
+This is intentionally strict. A paper was not retained merely because it describes a technology used somewhere in the pipeline. Generic binaural rendering, room-response generation, hear-through equalization, audio coding, or EEG decoders that never drive any audio processing do not enter the review unless they help answer the question below.
 
 ## Review question
 
-Which work directly supports an AAR system that represents or extracts controllable auditory sources, changes their gains according to listener intent or spatial context, and preserves a plausible binaural scene under practical separator constraints such as leakage and latency?
+Which work directly supports an AAR system that represents or extracts controllable auditory sources, changes their gains according to listener intent or spatial context (head orientation, gaze or decoded attention), and preserves a plausible binaural scene under practical constraints such as control error, decision delay, separation leakage and latency?
+
+## Search strings
+
+Both queries were run as `TS=(...)` in Web of Science Core Collection and as `TITLE-ABS-KEY(...)` in Scopus with the same expression.
+
+**Query 1, AAR and augmented hearing** (run 2026-11-30; recorded in `search_manifest.json`; exports `wos/query.bib`, `scopus/query.bib`):
+
+```text
+TS=(
+  "augmented auditory reality"
+  OR "auditory augmented reality"
+  OR "audio augmented reality"
+  OR "augmented reality audio"
+  OR "augmented hearing"
+  OR ("augmented reality" AND ("hearing aid*" OR hearable* OR earable*))
+)
+```
+
+**Query 2, listener-steered hearing devices** (run 2026-12-07; recorded in `search_manifest.json`; exports `wos/query-complementary.bib`, `scopus/query-complementary.bib`; record-level decisions in `complementary_screening.json`):
+
+```text
+TS=(
+  (("hearing aid*" OR hearable* OR earable* OR "augmented hearing" OR "smart glasses" OR "listening device*")
+   AND ("head orientation" OR "head movement*" OR "head tracking" OR gaze OR "attention decoding" OR "visually guided")
+   AND (steer* OR "gain control" OR beamform* OR remix* OR "source separation" OR "speech enhancement" OR "speech extraction"))
+  OR
+  (("source remixing" OR "binaural remixing" OR "per-source gain" OR "source-specific gain" OR "soundscape control" OR "auditory scene control")
+   AND (latency OR delay OR leakage OR crosstalk OR distortion OR artifact*))
+)
+```
 
 ## Search accounting
 
-| Stage | Records |
-|---|---:|
-| Web of Science export | 207 |
-| Scopus export | 332 |
-| Raw combined records | 539 |
-| Duplicates removed | 197 |
-| Unique records screened | 342 |
-| Core evidence | 19 |
-| Supporting evidence | 8 |
-| Awaiting full-text confirmation | 0 |
-| Excluded | 315 |
+| Stage | Query 1 | Query 2 | Total |
+|---|---:|---:|---:|
+| Web of Science export | 207 | 54 | 261 |
+| Scopus export | 332 | 73 | 405 |
+| Raw records | 539 | 127 | 666 |
+| Duplicates within the query (between databases) | 197 | 52 | 249 |
+| Records already retrieved by Query 1 | - | 5 (3 studies) | 5 |
+| Unique records screened | 342 | 70 | 412 |
+| Core evidence | 19 | 14 | 33 |
+| Supporting evidence | 8 | 13 | 21 |
+| Excluded | 315 | 43 | 358 |
 
-The combined exports contained abstracts for 337 of 342 unique records. Screening was conducted from title and abstract, with decisions from the previous full-text review carried forward only when the record remained relevant to the narrower JAES question. The five records without abstracts were excluded by title because none described source-object remixing or separator requirements.
+Deduplication used exact normalized DOI, then normalized title. The 3 studies returned by both queries (Corey and Singer 2020, the SPEAR challenge, and Brain-Controlled Augmented Hearing) keep their Query 1 decisions. Query 1 records have numeric IDs (`001`-`342`); Query 2 records have `C` IDs (`C001`-`C070`). Abstracts were available for 337 of 342 Query 1 records and for all 70 Query 2 records; the five without abstracts were excluded by title because none described source-object remixing or separator requirements.
 
 ## Eligibility criteria
 
@@ -34,10 +64,14 @@ The combined exports contained abstracts for 337 of 342 unique records. Screenin
 - Separates, extracts, or remixes individual sources for augmented hearing.
 - Connects listener intent or spatial context to source-specific processing.
 - Evaluates binaural separation with spatial-cue preservation, moving sources, leakage, causality, or latency.
+- Steers source-specific gain, beamforming, or extraction from head orientation, gaze, or decoded attention, and evaluates the resulting audio.
+- Quantifies how control errors, decision delay, or control accuracy propagate to enhancement or intelligibility.
 
 ### Include as supporting evidence
 
 - Directly informs separator latency, listener-intent modeling, real/virtual mixing, perceptual interpretation, or a relevant egocentric benchmark dataset.
+- Measures head or gaze behaviour that bounds plausible orientation errors (undershoot, switching).
+- Earlier or companion versions of a core system, or robustness of steering to head movement.
 
 ### Exclude
 
@@ -46,42 +80,68 @@ The combined exports contained abstracts for 337 of 342 unique records. Screenin
 - Generic hearing-aid enhancement or source separation with no link to AAR remixing, intent, or scene control.
 - Clinical, safety, or assistive applications unrelated to the proposed processing path.
 - Conference containers, corrections, and clearly superseded versions.
+- EEG attention-decoding methods that report only decoding accuracy, with no gain or enhancement stage.
+- Gaze or eye-movement sensors, or localization with head-motion compensation, evaluated without source-specific audio processing.
 
 ## Priority A: read now
 
 | ID | Year | Study | Role in the paper | DOI |
 |---:|---:|---|---|---|
+| C001 | 2027 | Gaze-Guided Auditory Focus: A Framework for Eye-Pose-Driven Noise-Resistant Speech Enhancement | Separates voices from an array and uses eye gaze plus head pose to select which separated voice to prioritize. | [10.1007/978-981-92-3586-5_9](https://doi.org/10.1007/978-981-92-3586-5_9) |
 | 084 | 2026 | AUDITORY-INSPIRED TRANSFORMER FOR BINAURAL SPEECH ENHANCEMENT AND SPATIAL CUE PRESERVATION | Binaural enhancement architecture evaluated for speech quality, intelligibility, and spatial-cue preservation. | [10.1109/icassp55912.2026.11462218](https://doi.org/10.1109/icassp55912.2026.11462218) |
 | 168 | 2026 | Fine-grained Soundscape Control for Augmented Hearing | Real-time multi-output extraction with independent per-class control on hearables. | [10.1145/3745756.3809210](https://doi.org/10.1145/3745756.3809210) |
+| C007 | 2026 | Impact of auditory attention decoding accuracy on noise reduction systems for hearing aids | Maps AAD accuracy and decision-window length to PESQ/STOI of a multichannel Wiener filter; derives quantitative requirements for the control signal. | [10.1016/j.bspc.2025.109162](https://doi.org/10.1016/j.bspc.2025.109162) |
+| C016 | 2025 | Real-time control of a hearing instrument with EEG-based attention decoding | Real-time hearing-instrument platform in which decoded attention steers gains of beamformer-separated speech streams. | [10.1088/1741-2552/ad867c](https://doi.org/10.1088/1741-2552/ad867c) |
 | 113 | 2024 | Brain-Controlled Augmented Hearing for Spatially Moving Conversations in Multi-Talker Environments | End-to-end attended-source control combining listener intent with binaural source separation. | [10.1002/advs.202401379](https://doi.org/10.1002/advs.202401379) |
 | 117 | 2024 | CATSE: A Context-Aware Framework for Causal Target Sound Extraction | Causal low-latency target extraction explicitly motivated by augmented hearing. | [10.23919/eusipco63174.2024.10715036](https://doi.org/10.23919/eusipco63174.2024.10715036) |
 | 170 | 2024 | FoVNet: Configurable Field-of-View Speech Enhancement with Low Computation and Distortion for Smart Glasses | Configurable spatial-region enhancement designed for low-compute augmented-hearing devices. | [10.21437/interspeech.2024-2124](https://doi.org/10.21437/interspeech.2024-2124) |
 | 220 | 2024 | Look Once to Hear: Target Speech Hearing with Noisy Examples | Real-time hearable target-speech extraction controlled by a natural listener-facing enrollment cue. | [10.1145/3613904.3642057](https://doi.org/10.1145/3613904.3642057) |
 | 311 | 2024 | Taxonomy and definition of audio augmented reality (AAR): A grounded theory study | Recent grounded definition and taxonomy needed to delimit AAR precisely. | [10.1016/j.ijhcs.2023.103179](https://doi.org/10.1016/j.ijhcs.2023.103179) |
+| C026 | 2024 | PROBABILISTIC GAIN CONTROL IN A MULTI-SPEAKER SETTING USING EEG-BASED AUDITORY ATTENTION DECODING | Converts noisy attention decisions into a per-speaker gain control system for an arbitrary number of competing talkers. | [10.23919/eusipco63174.2024.10715360](https://doi.org/10.23919/eusipco63174.2024.10715360) |
+| C030 | 2023 | Practical utility of a head-mounted gaze-directed beamforming system | Gaze-yoked simulated beamformer evaluated against natural binaural hearing in an ongoing multi-talker task. | [10.1121/10.0023961](https://doi.org/10.1121/10.0023961) |
 | 094 | 2022 | Augmented/Mixed Reality Audio for Hearables: Sensing, control, and rendering | Direct review of sensing, control, and rendering for hearables and augmented/mixed-reality audio. | [10.1109/msp.2021.3110108](https://doi.org/10.1109/msp.2021.3110108) |
 | 211 | 2022 | Learning to Separate Voices by Spatial Regions | Separates binaural mixtures by spatial region for selective hearing and audio AAR. | - |
+| C032 | 2022 | Sound Source Selection Based on Head Movements in Natural Group Conversation | Head angle as a talker-selection signal in natural group conversation; quantifies undershoot and layout dependence. | [10.1177/23312165221097789](https://doi.org/10.1177/23312165221097789) |
 | 109 | 2021 | Binaural speech separation of moving speakers with preserved spatial cues | Binaural separation of moving speakers with explicit spatial-cue preservation. | [10.21437/interspeech.2021-1372](https://doi.org/10.21437/interspeech.2021-1372) |
 | 105 | 2020 | Binaural Audio Source Remixing with Microphone Array Listening Devices | Directly formulates independent source-level remixing while preserving binaural cues. | [10.1109/icassp40776.2020.9053225](https://doi.org/10.1109/icassp40776.2020.9053225) |
 | 201 | 2020 | Interactive auditory mediated reality: Towards user-defined personal soundscapes | Defines user-controlled nonuniform manipulation of real-world sound sources. | [10.1145/3357236.3395493](https://doi.org/10.1145/3357236.3395493) |
 | 262 | 2020 | Potential of Augmented Reality Platforms to Improve Individual Hearing Aids and to Support More Ecologically Valid Research | Central conceptual basis for digital auditory objects generated by separation and controlled by attention. | [10.1097/aud.0000000000000961](https://doi.org/10.1097/aud.0000000000000961) |
 | 278 | 2020 | Real-Time Binaural Speech Separation with Preserved Spatial Cues | Real-time binaural source separation that preserves interaural cues and enables scene modification. | [10.1109/icassp40776.2020.9053215](https://doi.org/10.1109/icassp40776.2020.9053215) |
+| C041 | 2020 | An Interpretable Performance Metric for Auditory Attention Decoding Algorithms in a Context of Neuro-Steered Gain Control | Markov-chain model of attention-steered gain control (MESD) that turns decision delay and accuracy into switch time. | [10.1109/tnsre.2019.2952724](https://doi.org/10.1109/tnsre.2019.2952724) |
+| C043 | 2020 | Cognitive-Driven Binaural Beamforming Using EEG-Based Auditory Attention Decoding | Binaural LCMV beamformer steered by attention decoding, preserving the spatial impression and controlling interferer suppression. | [10.1109/taslp.2020.2969779](https://doi.org/10.1109/taslp.2020.2969779) |
+| C053 | 2019 | On the Interaction of Head and Gaze Control With Acoustic Beam Width of a Simulated Beamformer in a Two-Talker Scenario | Head- versus gaze-steered beamformers of two widths with static and switching targets; isolates steering error effects on intelligibility. | [10.1177/2331216519876795](https://doi.org/10.1177/2331216519876795) |
+| C040 | 2018 | A gaze-based attention model for spatially-aware hearing AIDS (indexed as 2020) | Attention model combining gaze and head tracking with estimated source positions to select acoustic source objects. | - |
 
 ## Priority B: read if needed
 
-These records fill conceptual, perceptual, latency, or historical gaps. They should not delay the first manuscript outline.
+These records fill conceptual, perceptual, latency, behavioural or historical gaps. They should not delay the manuscript outline.
 
 | ID | Year | Study | Why retained | DOI |
 |---:|---:|---|---|---|
+| C008 | 2026 | Motion-Steered Noise Management in Hearing Aids Reduces Listening Effort and Stress Indexed by Pupil Size and Heart Rate | Motion-steered noise management evaluated with free head and body movement in VR. | [10.1097/aud.0000000000001825](https://doi.org/10.1097/aud.0000000000001825) |
 | 161 | 2024 | Exploring the Alteration and Masking of Everyday Noise Sounds using Auditory Augmented Reality | Empirical evidence about which environmental sounds users want altered, retained, or masked. | [10.1145/3678957.3685750](https://doi.org/10.1145/3678957.3685750) |
+| C027 | 2024 | Real-Time Gaze-Directed Speech Enhancement for Audio-Visual Hearing-Aids | Earlier real-time version of the gaze-plus-head-pose steering pipeline retained in C001. | - |
 | 176 | 2023 | Head movement and its relation to hearing | Direct review of head movement as behavioral input to assistive and augmented listening. | [10.3389/fpsyg.2023.1183303](https://doi.org/10.3389/fpsyg.2023.1183303) |
 | 049 | 2022 | An Introduction to the Speech Enhancement for Augmented Reality (Spear) Challenge | Directly links egocentric head motion, spatial metadata, and speech enhancement in AR. | [10.1109/iwaenc53105.2022.9914721](https://doi.org/10.1109/iwaenc53105.2022.9914721) |
 | 069 | 2022 | Audio Augmented Reality: A Systematic Review of Technologies, Applications, and Future Research Directions | Systematic map of AAR technologies and applications; useful for terminology and snowballing. | [10.17743/jaes.2022.0048](https://doi.org/10.17743/jaes.2022.0048) |
 | 221 | 2021 | Low Latency Time Domain Multichannel Speech and Music Source Separation | Direct evidence on low-latency multichannel separation constraints for hearing and AR. | [10.1109/ieeeconf53345.2021.9723106](https://doi.org/10.1109/ieeeconf53345.2021.9723106) |
 | 265 | 2021 | Prediction and controlling of auditory perception in augmented environments. A loudness-based dynamic mixing technique | Directly studies dynamic mixing between real and virtual auditory components. | [10.3390/app112210944](https://doi.org/10.3390/app112210944) |
+| C037 | 2021 | Investigating age, hearing loss, and background noise effects on speaker-targeted head and eye movements in three-way conversations | Head movements undershoot the talker by 10 to 15 degrees in three-way conversation; supports orientation-error ranges. | [10.1121/10.0003707](https://doi.org/10.1121/10.0003707) |
+| C046 | 2020 | Linear versus deep learning methods for noisy speech separation for EEG-informed attention decoding | Compares linear and DNN separators feeding attention decoding in noisy conditions, i.e. control with real separation front ends. | [10.1088/1741-2552/aba6f8](https://doi.org/10.1088/1741-2552/aba6f8) |
+| C047 | 2020 | Superhuman Hearing-Virtual Prototyping of Artificial Hearing: a Case Study on Interactions and Acoustic Beamforming | Head-, gaze- and hand-guided virtual beamformers compared in immersive VR. | [10.1109/tvcg.2020.2973059](https://doi.org/10.1109/tvcg.2020.2973059) |
 | 295 | 2019 | Six types of audio that DEFY reality!: A taxonomy of audio augmented reality with examples | Taxonomy clarifying competing meanings of audio augmented reality. | [10.1145/3356590.3356615](https://doi.org/10.1145/3356590.3356615) |
 | 323 | 2019 | The effect of symmetric and asymmetric directional binaural listening on speech understanding with surrounding cocktail party noise | Perceptual evidence for direction-dependent binaural processing in cocktail-party noise. | [10.1007/s10772-019-09612-x](https://doi.org/10.1007/s10772-019-09612-x) |
 | 232 | 2018 | Modeling user intents as context in smartphone-connected hearing AIDS | Frames auditory intent as context for adaptive hearing-device processing. | [10.1145/3213586.3226211](https://doi.org/10.1145/3213586.3226211) |
 | 260 | 2018 | Plausible augmentation of auditory scenes using dynamic binaural synthesis for personalized auditory realities | Explicitly adds manipulable virtual audio objects to a measured real acoustic environment. | - |
+| C054 | 2018 | BINAURAL MASK-INFORMED SPEECH ENHANCEMENT FOR HEARING AIDS WITH HEAD TRACKING | Head-orientation-aware beam steering with DNN mask estimation for binaural hearing-aid enhancement during head movement. | [10.1109/iwaenc.2018.8521361](https://doi.org/10.1109/iwaenc.2018.8521361) |
+| C058 | 2018 | Improving Speech Intelligibility by Hearing Aid Eye-Gaze Steering: Conditions With Head Fixated in a Multitalker Environment | Eye-gaze steering of a hearing aid (EOG vs eye tracker); the EOG condition shows the cost of an imperfect control signal. | [10.1177/2331216518814388](https://doi.org/10.1177/2331216518814388) |
+| C056 | 2018 | Evaluating the Performance of a Visually Guided Hearing Aid Using a Dynamic Auditory-Visual Word Congruence Task | Visually guided hearing aid evaluated with unpredictable target changes. | [10.1097/aud.0000000000000532](https://doi.org/10.1097/aud.0000000000000532) |
+| C057 | 2018 | GSC-BASED BINAURAL SPEAKER SEPARATION PRESERVING SPATIAL CUES | Binaural speaker separation that preserves spatial cues (GSC-based). | [10.1109/icassp.2018.8462658](https://doi.org/10.1109/icassp.2018.8462658) |
+| C064 | 2017 | The Benefit of a Visually Guided Beamformer in a Dynamic Speech Task | Visually guided beamformer in a dynamic task where the target changes location. | [10.1177/2331216517722304](https://doi.org/10.1177/2331216517722304) |
+| C062 | 2017 | Enhancing Auditory Selective Attention Using a Visually Guided Hearing Aid | Visually guided hearing aid overview and selective-attention benefit. | [10.1044/2017\_jslhr-h-17-0071](https://doi.org/10.1044/2017\_jslhr-h-17-0071) |
+| C061 | 2017 | A ROBUST ADAPTIVE BINAURAL BEAMFORMER FOR HEARING DEVICES | Robust binaural beamforming against look-direction errors caused by head movement. | [10.1109/acssc.2017.8335691](https://doi.org/10.1109/acssc.2017.8335691) |
+| C065 | 2016 | BINAURAL SPEAKER LOCALIZATION AND SEPARATION BASED ON A JOINT ITD/ILD MODEL AND HEAD MOVEMENT TRACKING | IMU-controlled binaural localization and GSC separation of simultaneous talkers under head rotation. | [10.1109/icassp.2016.7471711](https://doi.org/10.1109/icassp.2016.7471711) |
+| C067 | 2013 | Design and preliminary testing of a visually guided hearing aid | Original design of the visually guided hearing aid (eye tracker steering a beamforming array). | [10.1121/1.4791710](https://doi.org/10.1121/1.4791710) |
 | 091 | 2004 | Augmented reality audio for mobile and wearable appliances | Foundational real-plus-virtual auditory-scene architecture for mobile and wearable AAR. | - |
 | 188 | 2002 | Hybrid sound reproduction in audio-augmented reality | Early hybrid real/virtual sound reproduction architecture relevant to AAR composition. | - |
 
@@ -90,8 +150,13 @@ These records fill conceptual, perceptual, latency, or historical gaps. They sho
 | ID | Year | Study | Use | DOI |
 |---:|---:|---|---|---|
 | 175 | 2024 | Group Conversations in Noisy Environments (GiN) - Multimedia Recordings for Location-Aware Speech Enhancement | Relevant egocentric conversation dataset with source pose and head-pose metadata. | [10.1109/ojsp.2023.3344379](https://doi.org/10.1109/ojsp.2023.3344379) |
+| C023 | 2024 | Effect of room acoustic properties and head orientation on practical speech-in-noise measurements for various spatial configurations | Head orientation changes SRT by up to 8 dB; BRIRs measured on an artificial head. | [10.1051/aacus/2024018](https://doi.org/10.1051/aacus/2024018) |
+| C069 | 2013 | Performance of a highly directional microphone array in a multi-talker reverberant environment | Directional array of the visually guided hearing aid in reverberant multi-talker conditions. | [10.1121/1.4800449](https://doi.org/10.1121/1.4800449) |
+| C070 | 2009 | Adaptive Beamforming for Moving Array with 3-axis Electronic Compass in Hearing Aids | Early steerable hearing-aid array compensated by a 3-axis compass during head movement. | [10.1109/isce.2009.5156852](https://doi.org/10.1109/isce.2009.5156852) |
 
-## Coverage of the previous review
+## Coverage checks
+
+### Previous review
 
 The new search recovered all 10 priority-A studies from the previous review and 21 of its 25 priority-B studies. The four absent priority-B studies were:
 
@@ -101,6 +166,30 @@ The new search recovered all 10 priority-A studies from the previous review and 
 4. *Towards the Design and Evaluation of Delay-Based Modeling of Acoustic Scenes in Mobile Augmented Reality*.
 
 Their absence does not expose a conceptual gap in the present search. They are rendering and acoustic-support studies, not evidence for the source-remixing contribution. They may remain available through backward or forward snowballing if a specific methods paragraph needs them.
+
+### Known-item check for Query 2
+
+Before Query 2 was run, works the project already knew to be close were listed so the query could be judged on whether it returns them.
+
+| Work | Returned by this search |
+|---|---|
+| Kidd et al. 2013, visually guided hearing aid | Yes (C067) |
+| Best et al. 2017, visually guided beamformer in a dynamic task | Yes (C064) |
+| Favre-Félix et al. 2018, eye-gaze steering | Yes (C058) |
+| Moore et al. 2018, head-tracking-informed enhancement | Yes (C054) |
+| Grimm et al. 2018 (indexed as 2020), gaze-based attention model | Yes (C040) |
+| Geirnaert et al. 2020, MESD and neuro-steered gain control | Yes (C041) |
+| Aroudi and Doclo 2020, cognitive-driven binaural beamforming | Yes (C043) |
+| Gaze-Guided Auditory Focus | Yes (C001) |
+| Hendrikse, Grimm and Hohmann 2020, head movement and hearing-aid algorithm performance (Trends in Hearing 24) | **No** |
+| Geirnaert et al. 2021, IEEE Signal Processing Magazine review of neuro-steered devices | **No** |
+| Chen et al. 2024, *Hearable devices with sound bubbles* (Nature Electronics) | **No** |
+| Mohapatra et al. 2026, head motion for conversation-partner localization (arXiv 2604.23927) | **No** (preprint, not indexed) |
+| Tesch and Gerkmann 2022/2023, steerable spatially selective filters | **No** |
+| He et al. 2026, *CoHear* (IMWUT) | **No** (was in the deleted Q2 export) |
+| Papavasileiou et al. 2024, real-time binaural reproduction with head tracking (AES 156) | **No** (was in the deleted Q2 export) |
+
+The missing items are added by citation tracking, labelled separately, and are not counted in the database totals.
 
 ## Exclusion summary
 
@@ -112,12 +201,20 @@ Their absence does not expose a conceptual gap in the present search. They are r
 | Clinical, accessibility, or safety application without the required source-remixing pipeline. | 32 |
 | Hear-through, equalization, or device-transparency support rather than independent source control. | 30 |
 | AAR-adjacent study without direct evidence for source separation, remixing, or intent-controlled enhancement. | 27 |
+| Attention-decoding or EEG study without evaluating the resulting gain control or enhancement. | 21 |
 | Publication container rather than an individual study. | 17 |
 | Generic enhancement or separation without direct AAR object control, listener intent, or scene remixing. | 13 |
+| Gaze or eye-movement sensing method without evaluating the steered audio processing. | 6 |
+| Outside the scope (unrelated application domain). | 4 |
+| Source localization with head-motion compensation; no source-specific gain or enhancement. | 3 |
+| Attention-steered beamforming variant; C043 and C046 are retained as representatives of this line. | 3 |
+| Generic hearing-aid or binaural processing without listener-steered source control. | 3 |
+| EEG-conditioned extraction; control modality and output outside the geometric gain-policy question. | 2 |
 | Conference-stage vision is superseded here by the fuller 2020 interactive auditory mediated reality study. | 1 |
 | Later book chapter by the same authors substantially overlaps the retained 2024 brain-controlled augmented-hearing article. | 1 |
 | Earlier taxonomy extraction is superseded here by the 2024 grounded-theory taxonomy and definition. | 1 |
 | Directional-microphone proof of concept without separated source objects, remixing, or separator requirements. | 1 |
+| Earlier conference stage superseded by the retained journal article (C043). | 1 |
 
 ## Full exclusion log
 
@@ -498,6 +595,89 @@ The detailed log is retained for reproducibility. It is not a reading list.
 |---:|---:|---|---|
 | 114 | 2026 | Brain-Controlled Selective Hearing in Realistic Multi-Talker Environments | Scopus |
 
+### Attention-decoding or EEG study without evaluating the resulting gain control or enhancement. (21)
+
+| ID | Year | Title | Source |
+|---:|---:|---|---|
+| C005 | 2026 | Deep learning in auditory attention decoding: A systematic review | Scopus + WoS |
+| C006 | 2026 | EEG-based decoding of auditory attention to conversations with turn-taking speakers | Scopus + WoS |
+| C009 | 2025 | A Short-time Window ElectroEncephaloGram Auditory Attention Decoding Network Based on Multi-dimensional Characteristics of Temporal-spatial-frequency; [一种基于时空频多维特征的短时窗口脑电听觉注意解码网络] | Scopus |
+| C010 | 2025 | A direct comparison of simultaneously recorded scalp, around-ear and in-ear EEG for neural selective auditory attention decoding to speech | Scopus + WoS |
+| C011 | 2025 | AADNet: An End-to-End Deep Learning Model for Auditory Attention Decoding | Scopus + WoS |
+| C012 | 2025 | AADNet: Exploring EEG Spatiotemporal Information for Fast and Accurate Orientation and Timbre Detection of Auditory Attention Based on a Cue-Masked Paradigm | Scopus + WoS |
+| C014 | 2025 | Comparison of Linear and Nonlinear Methods for Decoding Selective Attention to Speech From Ear-EEG Recordings | Scopus + WoS |
+| C015 | 2025 | Effects of speaker and listener sex on auditory attention decoding performance | Scopus + WoS |
+| C017 | 2025 | Short-window EEG-based auditory attention decoding for neuroadaptive hearing support for smart healthcare | Scopus |
+| C018 | 2025 | Unsupervised Accuracy Estimation for Brain-Computer Interfaces Based on Selective Auditory Attention Decoding | Scopus + WoS |
+| C021 | 2024 | CSDA: Cross-Session Domain Adaptation in Auditory Attention Decoding of EEG for a Single Subject | Scopus |
+| C022 | 2024 | Decoding Envelope and Frequency-Following EEG Responses to Continuous Speech Using Deep Neural Networks | Scopus + WoS |
+| C024 | 2024 | Forward Nonlinear Model for Deep Learning of EEG Auditory Attention Detection in Cocktail Party Problem | Scopus |
+| C028 | 2024 | Robustness and Generalization Capability Validation of Convolutional Neural Network on a Chinese EEG Auditory Attention Decoding Dataset | Scopus + WoS |
+| C031 | 2023 | SUBJECT-SPECIFIC ADAPTATION FOR A CAUSALLY-TRAINED AUDITORY-ATTENTION DECODING SYSTEM | Scopus + WoS |
+| C033 | 2021 | Auditory attention decoding from electroencephalography based on long short-term memory networks | Scopus + WoS |
+| C036 | 2021 | Inference of the Selective Auditory Attention Using Sequential LMMSE Estimation | Scopus |
+| C038 | 2021 | Neural tracking to go: auditory attention decoding and saliency detection with mobile EEG | Scopus + WoS |
+| C044 | 2020 | EEG-based Short-time Auditory Attention Detection using Multi-task Deep Learning | Scopus + WoS |
+| C050 | 2019 | Congruent audiovisual speech enhances auditory attention decoding with EEG | Scopus + WoS |
+| C052 | 2019 | Effects of directional sound processing and listener's motivation on EEG responses to continuous noisy speech: Do normal-hearing and aided hearing-impaired listeners differ? | Scopus + WoS |
+
+### Gaze or eye-movement sensing method without evaluating the steered audio processing. (6)
+
+| ID | Year | Title | Source |
+|---:|---:|---|---|
+| C035 | 2021 | Eye-gaze Estimation with HEOG and Neck EMG using Deep Neural Networks | Scopus + WoS |
+| C048 | 2019 | Absolute Eye Gaze Estimation With Biosensors in Hearing Aids | Scopus + WoS |
+| C051 | 2019 | Development of a real-time EOG-based acoustical beamformer algorithm for binaural hearing devices | Scopus |
+| C059 | 2018 | Real-time estimation of horizontal gaze angle by saccade integration using in-ear electrooculography | Scopus + WoS |
+| C060 | 2018 | Towards mobile gaze-directed beamforming: a novel neuro-technology for hearing loss | Scopus + WoS |
+| C063 | 2017 | Real-time estimation of eye gaze by in-ear electrodes | Scopus + WoS |
+
+### Outside the scope (unrelated application domain). (4)
+
+| ID | Year | Title | Source |
+|---:|---:|---|---|
+| C003 | 2026 | Architectural Asymmetry and Orientation-Averaged Calibration for Joint Acoustic Echo Cancellation and Beamforming in Smart Glasses | Scopus |
+| C019 | 2025 | mmET: mmWave Radar-Based Eye Tracking on Smart Glasses | Scopus + WoS |
+| C025 | 2024 | Gaze-Adaptive Subtitles for 360° Videos in Virtual Reality | Scopus |
+| C029 | 2023 | Driving Behavior Monitoring with Unobtrusive Smart-glasses | Scopus + WoS |
+
+### Source localization with head-motion compensation; no source-specific gain or enhancement. (3)
+
+| ID | Year | Title | Source |
+|---:|---:|---|---|
+| C020 | 2024 | BINAURAL DIRECTION-OF-ARRIVAL ESTIMATION INCORPORATING HEAD MOVEMENT INFORMATION | Scopus + WoS |
+| C066 | 2014 | Improvement in estimation accuracy of a sound source direction by a frequency domain binaural model with information on listener's head movement in a conversation | Scopus |
+| C068 | 2013 | Improved estimation of direction of arrival of sound sources for hearing aids using gyroscopic information | Scopus |
+
+### Attention-steered beamforming variant; C043 and C046 are retained as representatives of this line. (3)
+
+| ID | Year | Title | Source |
+|---:|---:|---|---|
+| C013 | 2025 | Auditory attention decoding based on neural-network for binaural beamforming applications | Scopus + WoS |
+| C045 | 2020 | EVALUATION OF JOINT AUDITORY ATTENTION DECODING AND ADAPTIVE BINAURAL BEAMFORMING APPROACH FOR HEARING DEVICES WITH ATTENTION SWITCHING | Scopus + WoS |
+| C055 | 2018 | EEG-BASED AUDITORY ATTENTION DECODING USING STEERABLE BINAURAL SUPERDIRECTIVE BEAMFORMER | Scopus + WoS |
+
+### Generic hearing-aid or binaural processing without listener-steered source control. (3)
+
+| ID | Year | Title | Source |
+|---:|---:|---|---|
+| C034 | 2021 | Binaural Signal Processing in Hearing Aids | Scopus |
+| C039 | 2021 | Speech Intelligibility and Spatial Release From Masking Improvements Using Spatial Noise Reduction Algorithms in Bimodal Cochlear Implant Users | Scopus + WoS |
+| C042 | 2020 | Auditory Measures for the Next Billion Users | Scopus |
+
+### EEG-conditioned extraction; control modality and output outside the geometric gain-policy question. (2)
+
+| ID | Year | Title | Source |
+|---:|---:|---|---|
+| C002 | 2026 | Analysis of Brain-Assisted Speech Enhancement Models Incorporating Auditory Attention Decoding | Scopus + WoS |
+| C004 | 2026 | BRAINPRINT-MODULATED TARGET SPEAKER EXTRACTION | Scopus |
+
+### Earlier conference stage superseded by the retained journal article (C043). (1)
+
+| ID | Year | Title | Source |
+|---:|---:|---|---|
+| C049 | 2019 | COGNITIVE-DRIVEN BINAURAL LCMV BEAMFORMER USING EEG-BASED AUDITORY ATTENTION DECODING | Scopus + WoS |
+
 ## Interpretation limits
 
-This is a title-and-abstract screen, not a new full-text systematic review. Technical claims should still be checked against the full paper before citation. Conversely, an excluded rendering or acoustics paper can still be cited later for a narrow implementation fact without being promoted into the conceptual reading set.
+This is a title-and-abstract screen. The 24 priority-A records were then read in full (`FULL_TEXT_REVIEW.md`), and several abstract-level roles above were corrected there (for example, Heintz 2024 and Gaze-Guided Auditory Focus report no audio results). Technical claims should still be checked against the full paper before citation. Passing this screen supports only the statement "not identified in the reviewed set"; it does not prove that no such work exists. Conversely, an excluded rendering or acoustics paper can still be cited later for a narrow implementation fact without being promoted into the conceptual reading set.

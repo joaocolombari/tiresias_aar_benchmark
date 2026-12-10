@@ -1,10 +1,25 @@
-# Revisao cronologica da literatura selecionada
+# Revisao da literatura selecionada
 
 ## Escopo e criterio de leitura
 
-Este documento registra a leitura dos 27 textos completos selecionados no
-screening. A revisao foi orientada pelo estudo JAES planejado neste repositorio:
-um benchmark computacional de reforco auditivo guiado pela orientacao da cabeca,
+Este documento registra a leitura dos 37 textos completos selecionados no
+screening (`SCREENING.md`): os 24 de Prioridade A e os de Prioridade B e C
+usados para fechar lacunas. A selecao vem de duas consultas
+executadas em Web of Science e Scopus e tratadas como uma unica revisao:
+
+- **Consulta 1 (AAR e augmented hearing):** trabalhos que usam o vocabulario de
+  AAR, hearables e aparelhos auditivos com realidade aumentada.
+- **Consulta 2 (dispositivos dirigidos pelo ouvinte):** aparelhos auditivos e
+  hearables cujo ganho, beamforming ou extracao e controlado por orientacao da
+  cabeca, olhar ou decodificacao de atencao (AAD), em geral sem usar a sigla
+  AAR.
+
+As strings completas, a contabilidade e os criterios estao em `SCREENING.md`.
+Os PDFs da Consulta 1 estao em `papers/` e os da Consulta 2 em
+`complementary_search/`.
+
+A revisao foi orientada pelo estudo JAES planejado neste repositorio: um
+benchmark computacional de reforco auditivo guiado pela orientacao da cabeca,
 com uma cena acustica preservada e estimativas de fontes separadas adicionadas a
 ela com ganhos escalares. O foco e caracterizar a escolha de `sigma`, a geometria
 das fontes e a tolerancia do sistema ao atraso, vazamento, supressao do alvo,
@@ -25,11 +40,11 @@ rotulos de uso significam:
 | Periodo | Mudanca principal na literatura | Implicacao para o trabalho |
 |---|---|---|
 | 2002-2004 | AAR surge como sobreposicao coerente de som real e virtual em sistemas vestiveis. | Fundamenta a soma entre cena real e componente processado. |
-| 2018-2019 | A area passa a discutir intencao, personalizacao, plausibilidade e diferentes significados de AAR. | Justifica o controle comportamental, mas alerta que orientacao nao equivale automaticamente a atencao. |
-| 2020-2021 | Manipulacao por fonte, remixagem binaural e separacao com preservacao espacial tornam-se tecnicamente concretas. | Fornece a base mais direta para o modelo de reforco e para os diagnosticos de ITD/ILD. |
-| 2022-2023 | Surgem revisoes abrangentes, benchmarks egocentricos, separacao por regiao e sinteses sobre movimento da cabeca. | Mostra a necessidade de avaliar geometria, movimento e dados realistas de forma conjunta. |
-| 2024 | Sistemas causais, interfaces naturais, datasets realistas e controle por campo de visao aproximam a area do uso cotidiano. | Define comparadores e requisitos de latencia, mas em geral produz um alvo ou uma regiao, nao objetos de fala independentes. |
-| 2026 | Modelos recentes enfatizam preservacao binaural e controle simultaneo de varias classes. | Limita alegacoes de pioneirismo; a novidade deve estar no envelope de requisitos e na politica geometrica, nao no controle independente em si. |
+| 2018-2019 | A area passa a discutir intencao, personalizacao, plausibilidade e diferentes significados de AAR. Em paralelo, olhar e cabeca passam a dirigir beams ou ganhos por fonte, com realce idealizado, e aparece o compromisso entre largura do beam e erro de orientacao. | Justifica o controle comportamental, mas alerta que orientacao nao equivale automaticamente a atencao; antecipa o papel de `sigma` como compromisso entre seletividade e robustez. |
+| 2020-2021 | Manipulacao por fonte, remixagem binaural e separacao com preservacao espacial tornam-se tecnicamente concretas. AAD passa a ser avaliado como controlador de sistema (modelo formal de ganho, beamformer binaural com componentes oraculo e estimados). | Fornece a base mais direta para o modelo de reforco, para os diagnosticos de ITD/ILD e para a decomposicao oraculo/real. |
+| 2022-2023 | Surgem revisoes abrangentes, benchmarks egocentricos, separacao por regiao e sinteses sobre movimento da cabeca; estudos em conversa natural medem a subestimacao da cabeca e o custo de descartar a cena. | Mostra a necessidade de avaliar geometria, movimento e dados realistas de forma conjunta e fornece faixas de erro de orientacao. |
+| 2024-2025 | Sistemas causais, interfaces naturais, datasets realistas, controle por campo de visao, leis de ganho por falante para S fontes e sistemas fechados com separacao e AAD. | Define comparadores e requisitos de latencia, mas em geral produz um alvo, uma regiao ou um ganho abstrato, nao objetos de fala independentes sobre a cena. |
+| 2026 | Modelos recentes enfatizam preservacao binaural, controle simultaneo de varias classes e requisitos de acuracia/latencia do controle. | Limita alegacoes de pioneirismo; a novidade deve estar no envelope de requisitos e na politica geometrica, nao no controle independente em si. |
 
 ## 2002
 
@@ -136,6 +151,44 @@ intencao.
 **Uso recomendado:** fundamentacao arquitetural e de renderizacao. PDF:
 `papers/Plausible Augmentation of Auditory Scenes Using Dynamic Binaural Synthesis for Personalized Auditory Realities.pdf`.
 
+### Grimm, Kayser, Hendrikse, Hohmann - *A gaze-based attention model for spatially-aware hearing aids*
+
+**Pontos principais.** Artigo curto (ITG Speech Communication, Oldenburg,
+outubro de 2018, pp. 231-234; os registros indexados dao 2020, mas o PDF traz
+2018). O olhar e estimado por EOG somado ao rastreamento da cabeca. A
+distribuicao de direcoes de chegada (SVM sobre GCC-PHAT, integracao de 1 s) e
+ajustada por quatro gaussianas sobre o azimute, uma por fonte. A atencao a cada
+fonte e obtida avaliando essas gaussianas no angulo do olhar e normalizando
+(naive Bayes), com filtro passa-baixa de 1 s. O realce e **idealizado**:
+aplica-se 12 dB de atenuacao diretamente aos sinais das fontes, seja mantendo
+apenas a fonte mais atendida, seja atenuando as que tem probabilidade abaixo de
+10%. Dados de Hendrikse et al. 2018: 14 normo-ouvintes, quatro falantes
+simultaneos a +-15 e +-45 graus, Ambisonics de 7a ordem. Beneficio de SNR de ate
+7 dB com atencao guiada e cerca de 6 dB com cena animada, prejudicial sem
+imagem (erro de classificacao proximo de 50%).
+
+**Relacao com o nosso trabalho.** E o precedente conceitual mais proximo de uma
+gaussiana sobre o azimute que liga a direcao do ouvinte ao peso de cada fonte.
+A diferenca essencial e o significado do parametro: em Grimm as gaussianas
+modelam a incerteza de localizacao de cada fonte (largura estimada), enquanto o
+nosso `sigma` e uma largura de atencao projetada, varrida e otimizada em funcao
+da separacao angular. O realce ideal deles equivale ao nosso oraculo sem
+atraso nem vazamento.
+
+**Pontos fortes.** Formula explicitamente a atencao como probabilidade por fonte
+derivada de geometria; usa cena realista com quatro falantes e condicoes visuais
+diferentes; reconhece o compromisso entre constante de integracao e erro.
+
+**Pontos fracos para o nosso objetivo.** Realce idealizado, cena anecoica,
+orientacao da cabeca ignorada na analise acustica, saida quase binaria
+(selecao + 12 dB), sem separador real, sem varredura de atraso ou vazamento, sem
+metricas de preservacao espacial e sem testes perceptuais.
+
+**Uso recomendado:** **Fundamentacao**, citacao obrigatoria como precedente
+direto da ponderacao gaussiana por azimute; deixar claro que a nossa gaussiana e
+politica de ganho, nao modelo de incerteza de DOA. PDF:
+`complementary_search/A_gaze-based_attention_model_for_spatially-aware_hearing_aids.pdf`.
+
 ## 2019
 
 ### Krzyzaniak et al. - *Six Types of Audio that DEFY Reality!*
@@ -181,6 +234,44 @@ estimativas independentes de fontes ou controle continuo por orientacao.
 
 **Uso recomendado:** motivacao perceptual para a grade geometrica. PDF:
 `papers/The effect of symmetric and asymmetric directional binaural listening on speech understanding with surrounding cocktail party noise.pdf`.
+
+### Hladek, Porr, Naylor, Lunner, Brimijoin - *On the Interaction of Head and Gaze Control With Acoustic Beam Width of a Simulated Beamformer in a Two-Talker Scenario*
+
+**Pontos principais.** (Trends in Hearing 23, 2019.) Um beam simulado,
+independente da frequencia, e aplicado como atenuacao por alto-falante em um anel
+de 12 caixas, preservando integralmente as propriedades espaciais. Duas larguras
+(WIDE, 8 dB; NARROW, 12 dB de atenuacao do ruido vs OMNI) e dois controles
+(cabeca, Vicon a 100 Hz; olhar, Pupil Labs a 60 Hz). Latencia da cadeia estimada
+em cerca de 32 ms, sem medicao formal. 17 participantes (normo-ouvintes a perda
+moderada) repetem digitos apresentados a cada 1,5 s a +-30 graus, com troca
+imprevisivel a cada 3-6 ensaios. O nivel e normalizado para 84,4% por largura,
+de modo que o beneficio absoluto do beam nao e medido. Com alvo estatico, o erro
+RMS do olhar (7,8 graus) e menor que o da cabeca (16,9 graus) e o olhar supera a
+cabeca apenas com beam estreito; o ganho cresce com a subestimacao da cabeca
+(r = 0,85). Na troca de alvo, o olhar erra mais (58 vs 44 graus), a cabeca supera
+o olhar nas duas larguras e WIDE HEAD e a melhor condicao. Recuperacao completa
+em 1,5 s.
+
+**Relacao com o nosso trabalho.** E o precedente psicoacustico mais claro do
+compromisso que `sigma` representa: beam estreito suprime mais, mas perde alvos
+fora do eixo e penaliza erro de orientacao; beam largo e robusto, mas suprime
+menos. O artigo observa que a largura era constante nos estudos anteriores. A
+atenuacao por direcao de fonte, com cena espacial preservada, e analoga a um
+ganho por objeto com fonte conhecida.
+
+**Pontos fortes.** Isola comportamento de movimento; mede erros de orientacao
+reais da cabeca e do olhar; mostra grande variabilidade individual de estrategia
+de cabeca; fornece numeros de subestimacao utilizaveis como perturbacao.
+
+**Pontos fracos para o nosso objetivo.** So duas larguras e dois alvos fixos;
+fontes conhecidas (sem separacao, sem vazamento); atraso nao varrido; nivel
+normalizado impede ler o beneficio total; ganho nao e funcao continua do angulo
+cabeca-fonte.
+
+**Uso recomendado:** **Fundamentacao** para o compromisso seletividade x
+robustez de `sigma` e para usar erro/subestimacao de cabeca como perturbacao
+realista. PDF:
+`complementary_search/On the Interaction of Head and Gaze Control With Acoustic Beam Width of a Simulated Beamformer in a Two-Talker Scenario.pdf`.
 
 ## 2020
 
@@ -280,6 +371,72 @@ conjunta de atraso e vazamento.
 
 **Uso recomendado:** metodo relacionado e possivel comparador neural. PDF:
 `papers/Real-Time_Binaural_Speech_Separation_with_Preserved_Spatial_Cues.pdf`.
+
+### Geirnaert, Francart, Bertrand - *An Interpretable Performance Metric for Auditory Attention Decoding Algorithms in a Context of Neuro-Steered Gain Control*
+
+**Pontos principais.** (IEEE TNSRE 28(1):307-317.) Propoe a MESD (minimal
+expected switch duration). O ganho relativo atendido/nao atendido e modelado por
+uma cadeia de Markov de N estados uniformes em [0, 1]; cada decisao do AAD (com
+acuracia p e janela tau) sobe ou desce um estado. Com restricoes de estabilidade
+(P0 = 0,8 do tempo acima de um nivel de conforto c = 0,65) obtem-se o numero
+minimo de estados e o tempo esperado de troca; a MESD e o minimo sobre tau.
+O nivel de conforto e derivado de valores de SRT (11,2 dB) e de saturacao
+(5 dB). Dados: 16 normo-ouvintes, dois falantes, envelopes limpos (sem
+separacao). Toolbox publica (`exporl/mesd-toolbox`).
+
+**Relacao com o nosso trabalho.** E o precedente formal de "erro do sinal de
+controle -> figura de merito do sistema de ganho" e de limiares de tolerancia
+ancorados em grandezas psicoacusticas. A nossa superficie de atraso x vazamento
+e um analogo no dominio acustico; a derivacao de c a partir de SRT e um modelo
+de como justificar os limiares de `ORACLE-TL`.
+
+**Pontos fortes.** Modelo fechado, interpretavel e reprodutivel; separa
+acuracia e latencia; codigo publico.
+
+**Pontos fracos para o nosso objetivo.** O ganho e abstrato: nenhum audio e
+renderizado; dois falantes; supoe envelopes limpos e decisoes independentes; sem
+geometria, sem separador, sem vazamento, sem pistas espaciais.
+
+**Uso recomendado:** **Metodo relacionado**; citar ao justificar limiares e a
+ideia de mapear erro de controle em desempenho. PDF:
+`complementary_search/An_Interpretable_Performance_Metric_for_Auditory_Attention_Decoding_Algorithms_in_a_Context_of_Neuro-Steered_Gain_Control.pdf`.
+
+### Aroudi, Doclo - *Cognitive-Driven Binaural Beamforming Using EEG-Based Auditory Attention Decoding*
+
+**Pontos principais.** (IEEE/ACM TASLP 28:862-875.) Cadeia completa: estimativa
+de DOA (SVM/GCC-PHAT), RTFs (prototipo anecoico a partir do DOA ou estimadas),
+beamformers MVDR/LCMV para gerar referencias, AAD por minimos quadrados em
+ensaios de 30 s e beamformer binaural (BMVDR ou BLCMV) dirigido ao falante
+decodificado. No BLCMV, o falante nao atendido e mantido com fator de
+interferencia delta (0; 0,1; 0,2) igual nos dois ouvidos para preservar a
+impressao espacial. Dois falantes a +-45 graus, BRIRs de aparelho auditivo em
+cabeca artificial, ruido difuso, condicoes anecoica e T60 ~ 0,5 s; 16
+normo-ouvintes, em malha aberta (o EEG ouviu o microfone de referencia, nao a
+saida). O desenho cruza explicitamente RTF, DOA e AAD oraculo vs estimados. DOA
+estimado custa so 0,9-1,1 dB de SINR; RTF estimada custa 3,2-7 dB. Sistema
+EDOA-EAAD com BLCMV: 8,3-8,7 dB (anecoico) e 3,4-3,6 dB (reverberante); beam
+fixo frontal quase nao ajuda. Ensaios mal decodificados dao ganho negativo;
+delta = 0,2 e mais robusto a erros de AAD; delta > 0 preserva ILD/ITD do falante
+nao atendido. Latencia de processamento determinada pela STFT (64 ms).
+
+**Relacao com o nosso trabalho.** E o texto mais proximo do argumento de cena
+preservada e da decomposicao oraculo vs real. O delta funciona como o nosso piso
+de ganho/cena preservada; o cruzamento oraculo/estimado e o analogo da passagem
+`ORACLE-TL` -> `PROC-X`. O erro de RTF e, na pratica, um proxy de vazamento.
+
+**Pontos fortes.** Decomposicao sistematica da contribuicao de cada componente;
+metricas de SINR e de pistas binaurais; condicoes anecoica e reverberante;
+mostra o custo de decisoes erradas.
+
+**Pontos fracos para o nosso objetivo.** Beamformer, nao objetos separados
+somados a cena; dois falantes fixos; delta fixo, nao politica geometrica
+continua; decisoes a cada 30 s; atraso e vazamento nao sao varridos como
+variaveis controladas; sem metrica de inteligibilidade.
+
+**Uso recomendado:** **Metodo relacionado**, citacao obrigatoria. Posicionar
+nosso trabalho como extensao para objetos separados, controle geometrico
+continuo e varredura controlada de atraso x vazamento. PDF:
+`complementary_search/Cognitive-Driven_Binaural_Beamforming_Using_EEG-Based_Auditory_Attention_Decoding.pdf`.
 
 ## 2021
 
@@ -446,6 +603,36 @@ Nao ha remixagem de objetos individuais ou politica de ganho continuo.
 **Uso recomendado:** metodo relacionado essencial para controle geometrico.
 PDF: `papers/Learning to Separate Voices by Spatial Regions.pdf`.
 
+### Lu, Brimijoin - *Sound Source Selection Based on Head Movements in Natural Group Conversation*
+
+**Pontos principais.** (Trends in Hearing 26, 2022; Meta Reality Labs.) Usa o
+dataset publico EasyCom (conversas de 4 e 5 pessoas, ruido de 71 dB SPL,
+Optitrack a 20 Hz). A orientacao da cabeca subestima o falante ativo com
+inclinacao consistente com 0,6 (escala 1,6) dos estudos de laboratorio, mas o
+intercepto varia com o arranjo dos falantes (provavelmente pela orientacao do
+tronco). Os autores concluem que a cabeca sozinha nao basta para prever o local
+do alvo. Um HMM com emissoes gaussianas (um estado por falante, posicoes
+conhecidas) tem erro angular menor que a cabeca crua ou escalada e converge com
+poucos minutos de dados. Observam que o comportamento muda quando o realce esta
+ligado, e que o laco selecao-realce precisa ser estudado.
+
+**Relacao com o nosso trabalho.** Fornece estatisticas realistas de erro da
+cabeca em conversa natural (subestimacao e vies dependente de layout), que
+podem parametrizar a perturbacao de orientacao no benchmark. Tambem justifica
+manter as posicoes das fontes como conhecidas/registradas e usar a cabeca como
+pista de controle, nao como verdade de atencao.
+
+**Pontos fortes.** Dados naturais e publicos; separa inclinacao e intercepto;
+compara selecao continua com classificacao discreta.
+
+**Pontos fracos para o nosso objetivo.** Nenhum audio processado; avalia so
+erro angular de selecao; anotacao de atencao manual e de um unico participante
+por sessao; sem ganho, separacao ou cena.
+
+**Uso recomendado:** **Contexto/Metodo relacionado** para modelar erro de
+orientacao e para a ressalva de que orientacao nao e atencao. PDF:
+`complementary_search/sound-source-selection-based-on-head-movements-in-natural-group-conversation.pdf`.
+
 ## 2023
 
 ### Higgins et al. - *Head Movement and Its Relation to Hearing*
@@ -470,6 +657,36 @@ definem diretamente uma funcao gaussiana nem seu `sigma`.
 
 **Uso recomendado:** citacao obrigatoria para orientacao e limites de inferencia
 de intencao. PDF: `papers/Head movement and its relation to hearing.pdf`.
+
+### Culling, D'Olne, Davies, Powell, Naylor - *Practical utility of a head-mounted gaze-directed beamforming system*
+
+**Pontos principais.** (JASA 154(6):3760-3768.) Beamformer MVDR simulado a
+partir de respostas de 8 microfones MEMS em oculos sobre manequim B&K, 48
+alto-falantes. Filtros FIR pre-calculados por direcao de fonte x orientacao do
+beam, trocados por quadro de video (25 fps) segundo um rastreador ocular. A
+saida e **diotica** (mesmo sinal nos dois ouvidos), comparada com uma condicao
+binaural sem beam. Atenuacao ponderada por fala de cerca de 6 dB a mais de 30
+graus e ~10 dB nos extremos. Dois falantes-alvo a +-15 graus (conversa real) e
+seis interferentes. Compreensao e inteligibilidade aproximadamente dobram com o
+beam (ex.: 76,2% vs 39,0% de palavras). O olhar antecipa a troca de turno em 56%
+dos casos e segue o falante dominante 85% do tempo nas duas condicoes.
+
+**Relacao com o nosso trabalho.** Mostra que um sinal de intencao natural mais
+beams derivados de um arranjo real produz grande beneficio. Mas descarta a cena
+binaural (saida diotica), o oposto do nosso desenho de cena preservada. O perfil
+de atenuacao (~6 dB a 30 graus) e um ponto de comparacao util para valores de
+`sigma`.
+
+**Pontos fortes.** Respostas de arranjo reais; conversa natural; desenho em duas
+fases com audio e olhar reaproveitados; analise temporal de olhar e turnos.
+
+**Pontos fracos para o nosso objetivo.** Saida diotica; dois falantes-alvo em
+ritmo lento; latencia de controle nao varrida; sem separacao/objetos, sem
+vazamento, sem metricas espaciais.
+
+**Uso recomendado:** **Contexto**; citar como evidencia do beneficio de
+direcionamento por intencao e como contraste quanto a preservacao da cena. PDF:
+`complementary_search/Practical utility of a head-mounted gaze-directed beamforming system.pdf`.
 
 ## 2024
 
@@ -633,6 +850,92 @@ criterios de separacao ou metricas de fala.
 **Uso recomendado:** definicao moderna de AAR e delimitacao conceitual. PDF:
 `papers/Taxonomy and definition of audio augmented reality (AAR) A grounded theory study.pdf`.
 
+### Heintz, Geirnaert, Van de Ryck, Francart, Bertrand - *Probabilistic Gain Control in a Multi-Speaker Setting Using EEG-Based Auditory Attention Decoding*
+
+**Pontos principais.** (EUSIPCO 2024, pp. 892-896.) Lei de ganho por falante
+para S falantes: cada ganho g_s em [0, 1] e atualizado por
+delta_s = (p_s - 1/S)/N, onde p_s e a probabilidade posterior de atencao do
+AAD e N controla velocidade vs estabilidade. Avaliacao **apenas sobre as
+trajetorias de ganho**: estabilidade P0 (tempo acima de c = 0,65) e reatividade
+MSD (mediana do tempo de troca). Trocas sao induzidas artificialmente. Com AAD
+por minimos quadrados e janelas de 1 s: MSD de 19 s (dois falantes, KUL) e 13 s
+(tres conversas). Compara-se com a cadeia de Markov de 2020 e com o modelo de
+espaco de estados de Aroudi et al. 2021.
+
+**Relacao com o nosso trabalho.** E a lei de ganho por falante mais proxima na
+linha neuro-dirigida e generaliza para S fontes, como a nossa. Porem nao e
+geometrica (integra probabilidades de AAD), nao renderiza audio e o atraso
+emerge da lei em vez de ser injetado. Pre-empta menos do que o resumo sugeria.
+
+**Pontos fortes.** Formulacao simples para qualquer S; compromisso explicito
+estabilidade x reatividade; dados com tres conversas.
+
+**Pontos fracos para o nosso objetivo.** Sem audio, sem metrica acustica, sem
+separador, sem vazamento, sem espacializacao; ganho abstrato.
+
+**Uso recomendado:** **Metodo relacionado**; citar como lei de ganho
+probabilistica alternativa a nossa politica geometrica instantanea. Novo alvo de
+rastreamento: Aroudi et al. 2021, *Algorithms* 14(10):287 ("closed-loop
+cognitive-driven gain control"). PDF:
+`complementary_search/Probabilistic_Gain_Control_in_a_Multi-Speaker_Setting_Using_EEG-Based_Auditory_Attention_Decoding.pdf`.
+
+## 2025
+
+### Hjortkjaer et al. - *Real-time control of a hearing instrument with EEG-based attention decoding*
+
+**Pontos principais.** (J. Neural Eng. 22:016027; projeto COCOHA, sistema
+concluido em 2018.) Sistema fechado: modulos sem fio de microfones (WHISPER)
+fazem separacao por MVDR (~11 ms), AAD por CCA e SVM, e um ganho por fluxo
+separado com diferenca maxima de 10 dB. Duas leis de ganho: mapeamento
+instantaneo (Weibull modificada) e rastreador de estado guiado pela taxa de
+informacao. Simulacoes mostram que o instantaneo e rapido mas erratico e o
+rastreador e suave mas atrasado. Exp. I (3 normo + 3 perda): troca media em
+4,7 s; Exp. II (20 normo, AV vs so audio): 12,6 s com rastreador; sem diferenca
+entre malha aberta e fechada. Erros de classificacao foram percebidos como
+"altamente perturbadores". Nos experimentos as fontes eram limpas
+(pre-gravadas); a re-espacializacao e o vazamento entre fluxos sao apenas
+discutidos.
+
+**Relacao com o nosso trabalho.** Confirma que "ganho por fluxo separado
+controlado por intencao" e a arquitetura pretendida pela area e documenta a
+baixa tolerancia a erros de controle. O contraste instantaneo vs integrado e
+diretamente analogo a nossa politica gaussiana instantanea.
+
+**Pontos fortes.** Sistema real ponta a ponta; participantes com perda
+auditiva; leis de ganho comparadas; relato subjetivo.
+
+**Pontos fracos para o nosso objetivo.** Prova de conceito sem avaliacao
+quantitativa de audio; fontes limpas nos testes; latencia de decisao de
+segundos; sem varredura controlada de atraso/vazamento; espacializacao nao
+tratada; controle nao geometrico.
+
+**Uso recomendado:** **Fundamentacao/Contexto**; citar para a arquitetura de
+ganho por fluxo e para a sensibilidade a erros. PDF:
+`complementary_search/Real-time control of a hearing instrument with EEG-based attention decoding.pdf`.
+
+### Anwary et al. - *Gaze-Guided Auditory Focus: A Framework for Eye/Pose-Driven Noise Resistant Speech Enhancement*
+
+**Pontos principais.** (BICS 2025, LNAI 16568:110-121, Springer 2027.)
+Propoe separar fontes com microfones (ICA/NMF, reconhecimento de falante) e
+selecionar o alvo como a fonte mais proxima do angulo de olhar/cabeca estimado
+por camera (landmarks, solvePnP, iris). **So a estimativa do angulo de foco e
+avaliada** (99,55-99,88% de acuracia vs alvos em 0, +-15, +-30, +-45 graus) e
+distribuicoes de tempo de foco em sete cenarios de grupo. Nao ha resultados de
+separacao ou realce; essa etapa e declarada trabalho futuro.
+
+**Relacao com o nosso trabalho.** Descreve a mesma arquitetura em alto nivel
+(separar e selecionar pela direcao), mas com selecao discreta e sem evidencia
+acustica. Pre-empcao fraca.
+
+**Pontos fortes.** Sensoriamento por camera barato; cenarios com cinco pessoas.
+
+**Pontos fracos para o nosso objetivo.** Nenhum audio avaliado; secao de
+separacao generica; acuracias referem-se a angulo, nao a sinal.
+
+**Uso recomendado:** **Contexto**, citar apenas como precedente arquitetural.
+PDF:
+`complementary_search/Gaze-Guided Auditory Focus A Framework for EyePoseDriven Noise Resistant Speech Enhancement.pdf`.
+
 ## 2026
 
 ### Laichatkul et al. - *Auditory-Inspired Transformer for Binaural Speech Enhancement and Spatial Cue Preservation*
@@ -687,40 +990,143 @@ falante como problema aberto.
 novidade. PDF:
 `papers/Fine-grained Soundscape Control for Augmented Hearing.pdf`.
 
+### Schiavon, Bermudez, Costa - *Impact of auditory attention decoding accuracy on noise reduction systems for hearing aids*
+
+**Pontos principais.** (Biomed. Signal Process. Control 113:109162; UFSC/IFSul.)
+Dois filtros MWF (um por falante) e um decodificador CNN de lado de atencao
+(EEG de 64 canais, KU Leuven, 16 sujeitos). Beamformers e VAD ideais (limite
+superior), cena anecoica, falantes a +-90 graus, SIR 0/5 dB. A saida e o canal
+MWF selecionado (**chave binaria**, sem transicao suave), monaural. Latencia de
+decisao igual a meia janela (0,5-4 s). Ajustam-se curvas acuracia -> PESQ e
+STOI e derivam-se acuracias minimas para limiares (PESQ 2,0; STOI 0,62): com
+janela de 1 s e SIR 0, 82,6% (PESQ) e 64,8% (STOI), contra acuracia media
+obtida de ~70%. Uma analise de sensibilidade com supressao de 10 dB e VAD real
+eleva os limiares em 0,7-3,2 pontos.
+
+**Relacao com o nosso trabalho.** E o trabalho mais recente de "requisitos":
+traduz acuracia e latencia do controle em qualidade objetiva com limiares.
+Difere de nos por usar selecao binaria, separacao quase ideal, nenhuma
+varredura de vazamento, nenhuma geometria nem saida binaural.
+
+**Pontos fortes.** Quantifica requisitos com limiares explicitos; relata taxas
+de troca e duracao de trocas falsas; analise de sensibilidade a separacao nao
+ideal.
+
+**Pontos fracos para o nosso objetivo.** Beamformer/VAD ideais; dois falantes
+fixos; anecoico; saida monaural; so PESQ/STOI; vazamento tratado em um unico
+ponto (10 dB), nao como eixo.
+
+**Uso recomendado:** **Metodo relacionado**, citacao obrigatoria como
+precedente de mapeamento de requisitos; nosso eixo de vazamento e a politica
+geometrica continua com cena preservada sao a diferenca. PDF:
+`complementary_search/Impact of auditory attention decoding accuracy on noise reduction systems for hearing aids.pdf`.
+
 ## Sintese critica
+
+### Buscas e selecao
+
+A revisao combina as duas consultas descritas em `SCREENING.md`. Depois da
+deduplicacao, 412 registros unicos foram triados por titulo e resumo (342 da
+Consulta 1 e 70 da Consulta 2); 33 foram retidos como evidencia central e 21
+como apoio. Os 37 textos lidos aqui sao os 24 de Prioridade A e os de Prioridade B
+e C usados para fechar lacunas. A conclusao sobre novidade e sempre
+"nao identificado no conjunto revisado", nunca prova de inexistencia.
+
+A leitura integral corrigiu alguns papeis atribuidos no screening: Heintz 2024
+e Gaze-Guided Auditory Focus nao trazem resultados de audio; Grimm e de 2018
+(indexado como 2020) e usa realce idealizado; Schiavon 2026 usa beamformer e
+VAD ideais com chave binaria monaural; Culling 2023 entrega saida diotica; e
+Hjortkjaer 2025 usa fontes limpas nos experimentos.
 
 ### Evolucao observada
 
-A literatura progride em quatro etapas. Primeiro, AAR significava principalmente
-adicionar som virtual coerente ao ambiente real. Depois, passou a incluir
-modificacao da cena e personalizacao por contexto. Em seguida, separacao
-binaural e remixagem tornaram possivel tratar componentes da cena como objetos.
-Por fim, sistemas recentes passaram a combinar interfaces de intencao, redes
-causais, hardware embarcado e controle de uma ou varias classes.
+A literatura progride em duas linhas que pouco se citam. Na linha de AAR,
+primeiro AAR significava principalmente adicionar som virtual coerente ao
+ambiente real. Depois passou a incluir modificacao da cena e personalizacao por
+contexto. Em seguida, separacao binaural e remixagem tornaram possivel tratar
+componentes da cena como objetos. Por fim, sistemas recentes passaram a combinar
+interfaces de intencao, redes causais, hardware embarcado e controle de uma ou
+varias classes.
+
+Na linha de aparelhos auditivos dirigidos pelo ouvinte, olhar, cabeca e EEG
+passaram de sinais de selecao com realce idealizado (Grimm; Hladek) para
+controladores modelados formalmente (Geirnaert; Heintz), beamformers binaurais
+com componentes oraculo e estimados (Aroudi e Doclo), sistemas fechados com
+separacao real (Hjortkjaer) e mapas de requisitos de acuracia e latencia
+(Schiavon).
 
 Essa evolucao muda o argumento do artigo. A contribuicao nao pode ser apresentada
-como a primeira AAR controlavel, a primeira separacao binaural nem a primeira
-remixagem independente. O conjunto de trabalhos de Corey e Singer, Han et al.,
-Xu et al., FoVNet, Look Once to Hear e Aurchestra impede essas formulacoes.
+como a primeira AAR controlavel, a primeira separacao binaural, a primeira
+remixagem independente, o primeiro uso de cabeca/olhar/atencao para dirigir um
+aparelho, o primeiro controle de ganho por falante a partir de um sinal
+imperfeito nem o primeiro mapeamento de requisitos de controle. Corey e Singer,
+Han et al., Xu et al., FoVNet, Look Once to Hear, Aurchestra, Grimm, Hladek,
+Aroudi e Doclo, Geirnaert, Heintz e Schiavon impedem essas formulacoes.
 
 ### Lacuna que permanece
 
-Nos textos lidos, nao foi encontrada uma avaliacao que combine, em um mesmo
-contrato experimental:
+Os componentes ja foram demonstrados e varios sistemas os combinaram como prova
+de conceito: Aroudi e Doclo juntam controle por atencao e saida binaural que
+preserva parte da cena; Hjortkjaer junta separacao real e ganho por fluxo em
+malha fechada; Grimm junta olhar e cabeca com ganho por fonte; Look Once to Hear
+e Aurchestra juntam interface de intencao, separacao e remixagem em tempo real.
+Afirmar que "ninguem integra essas partes" nao e defensavel.
 
-1. uma cena binaural preservada e reforco aditivo por estimativas de falantes;
-2. ganho escalar continuo por fonte definido pela orientacao da cabeca;
+O que nao foi encontrado nos textos lidos e uma **caracterizacao sistematica de
+requisitos** dessa integracao, combinando em um mesmo contrato experimental:
+
+1. uma cena binaural preservada e reforco aditivo por estimativas de falantes
+   (Aroudi e Doclo se aproximam pelo fator delta do BLCMV; Culling e Schiavon
+   descartam a cena);
+2. ganho escalar **continuo** por fonte definido por uma funcao **projetada** do
+   angulo cabeca-fonte (as gaussianas de Grimm modelam incerteza de DOA; Hladek
+   usa duas larguras de beam fixas);
 3. variacao conjunta da separacao e da posicao absoluta das fontes;
 4. derivacao de uma politica simples `sigma*(separacao)` em validacao e teste em
    HATS, canais de microfone e separadores diferentes;
-5. uma superficie oracular de atraso e vazamento seguida do posicionamento de
-   separadores reais nessa superficie;
+5. uma superficie oracular de atraso e vazamento, com ambos como eixos
+   controlados, seguida do posicionamento de separadores reais nessa superficie
+   (Geirnaert e Schiavon modelam acuracia e latencia do controle, nao o
+   vazamento da separacao; em Aroudi e Doclo o erro de RTF e apenas um proxy);
 6. diagnosticos que separem atraso, vazamento, supressao do alvo, distorcao e
    erro de pistas espaciais.
 
+Formulacao sugerida para o manuscrito:
+
+> "Prior work has demonstrated the individual components of attention-driven
+> augmented hearing, including attention models based on gaze, EEG or head
+> orientation, per-source gain control, and binaural source separation with
+> spatial preservation, and several systems have combined them as proofs of
+> concept. However, in the reviewed literature we did not identify a systematic
+> characterization of how such a system should be parameterized and how much
+> control and separation error it tolerates when separated talkers are
+> reinforced over a preserved binaural scene."
+
 Essa e a formulacao de lacuna mais defensavel. Ela descreve uma contribuicao de
 **caracterizacao de sistema e requisitos**, e nao a invencao isolada de um novo
-separador ou de uma nova modalidade de AAR.
+separador, de uma nova modalidade de AAR ou de um novo sinal de controle.
+
+### Matriz de comparacao
+
+Atraso e vazamento significam variacao **controlada como fator experimental**.
+
+| Trabalho | Cena preservada + reforco | Objetos por falante | Controle geometrico continuo | Atraso | Vazamento | Separadores reais | Avaliacao em audio |
+|---|---|---|---|---|---|---|---|
+| Corey e Singer 2020 | Sim (remix) | Parcial | Nao | Nao | Nao | Nao (filtro linear) | Sim |
+| Han et al. 2020/2021 | Parcial | Sim | Nao | Nao | Nao | Sim | Sim |
+| FoVNet 2024 | Nao | Nao (regiao) | Sim (campo de visao) | Nao | Nao | Sim | Sim |
+| Aurchestra 2026 | Sim (por classe) | Nao (classes) | Nao | Nao | Nao | Sim | Sim |
+| Grimm 2018 | Nao avaliada | Sim (ideal) | Parcial (gaussiana de DOA no olhar) | Integracao fixa de 1 s | Nao | Nao | SNR ideal |
+| Hladek 2019 | Sim (anel de caixas) | Ideal (fonte conhecida) | Parcial (beam, 2 larguras) | ~32 ms fixo | Nao | Nao | Inteligibilidade normalizada |
+| Geirnaert 2020 | Nao | Ganho relativo abstrato | Nao (AAD) | Modelado (janela) | Nao | Nao | Nao |
+| Aroudi e Doclo 2020 | Parcial (delta, ILD/ITD) | Beamformer por falante | Nao (AAD + DOA) | 30 s de decisao; STFT 64 ms | Proxy via RTF estimada | Componentes estimados | SINR + ILD/ITD |
+| Lu e Brimijoin 2022 | Nao | Nao | Cabeca/HMM (so selecao) | Nao | Nao | Nao | Nao |
+| Culling 2023 | Nao (diotico) | Nao (beam) | Parcial (olhar -> beam) | Quadro de 40 ms, nao varrido | Nao | Beam de arranjo real | Inteligibilidade |
+| Heintz 2024 | Nao | Ganho abstrato por S | Nao (AAD) | Emergente (MSD) | Nao | Nao | Nao |
+| Hjortkjaer 2025 | Nao tratada | Sim (fluxos) | Nao (AAD) | Segundos, emergente | Discutido | MVDR (nao nos testes) | Subjetiva |
+| Anwary 2025 | Nao | Proposto | Olhar/cabeca, argmin | Nao | Nao | Nao | Nao |
+| Schiavon 2026 | Nao (monaural) | MWF por falante (ideal) | Nao (AAD de lado) | Meia janela | Um ponto (10 dB) | Nao | PESQ/STOI |
+| **Este trabalho** | **Sim (binaural)** | **Sim** | **Gaussiana continua (`sigma`)** | **Varrido** | **Varrido** | **Sim (PROC-X)** | **Multimetrica + ITD/ILD** |
 
 ### Pontos que o desenho experimental deve absorver
 
@@ -728,10 +1134,19 @@ separador ou de uma nova modalidade de AAR.
   a separacao por regioes e o FoVNet mostram que desempenho varia com a geometria
   completa.
 - **Orientacao e uma pista de controle, nao uma verdade de atencao.** Korzepa,
-  Higgins e Look Once to Hear deixam claro que intencao depende da tarefa e da
-  interface.
+  Higgins, Look Once to Hear e Lu e Brimijoin deixam claro que intencao depende
+  da tarefa, da interface e do arranjo dos falantes.
+- **Distinguir `sigma` das gaussianas de Grimm.** Declarar que `sigma` e
+  largura de politica, escolhida pela geometria, e nao incerteza de DOA.
+- **Tratar `sigma` como compromisso seletividade x robustez.** Hladek mostra
+  empiricamente esse compromisso; o benchmark deve reporta-lo explicitamente
+  (supressao vs perda com erro ou troca de alvo).
+- **Usar erros de orientacao realistas.** A subestimacao da cabeca (inclinacao
+  ~0,6) e o vies dependente do arranjo (Lu e Brimijoin; Hladek) sao boas
+  perturbacoes alem do jitter gaussiano.
 - **Preservacao espacial precisa de metricas proprias.** Han et al., Corey e
-  Singer e BinauralViT justificam medir erros de ITD/ILD alem de SI-SDR.
+  Singer, BinauralViT e Aroudi e Doclo justificam medir erros de ITD/ILD alem de
+  SI-SDR.
 - **MBSTOI nao deve ser a unica evidencia.** O efeito teto observado em
   BinauralViT e as referencias imperfeitas de SPEAR/GiN mostram que uma metrica
   isolada pode ocultar diferencas relevantes.
@@ -740,7 +1155,16 @@ separador ou de uma nova modalidade de AAR.
   tempo de inferencia e resposta da interface.
 - **Oraculos e separadores reais respondem perguntas diferentes.** A superficie
   `ORACLE-TL` caracteriza tolerancia do pipeline; `PROC-X` adiciona supressao,
-  distorcao, permutacao e erro espacial.
+  distorcao, permutacao e erro espacial. Aroudi e Doclo e o precedente
+  metodologico mais citavel para essa decomposicao.
+- **Ancorar limiares em grandezas interpretaveis.** Geirnaert (conforto via SRT)
+  e Schiavon (PESQ 2,0; STOI 0,62) mostram como definir tolerancias.
+- **Relatar o custo de ganho errado.** Aroudi e Doclo (ganho negativo em ensaios
+  mal decodificados) e Hjortkjaer (erros "perturbadores") justificam medir a
+  supressao do alvo quando o controle erra.
+- **Discutir lei instantanea vs integrada.** A gaussiana instantanea fica no
+  extremo rapido do compromisso descrito por Hjortkjaer, Heintz e Geirnaert;
+  isso deve ser dito, inclusive como limitacao.
 - **A saida precisa ser definida.** FoVNet entrega uma mistura por regiao;
   Aurchestra entrega streams por classe; Han et al. entrega pares binaurais por
   falante. Apenas a ultima forma corresponde diretamente ao objeto exigido pelo
@@ -761,25 +1185,59 @@ sao:
 8. Look Once to Hear (2024): selecao natural e implementacao causal.
 9. Aurchestra (2026): controle fino de multiplas classes e limite atual da
    alegacao de novidade.
+10. Grimm et al. (2018): ponderacao gaussiana por azimute a partir do olhar.
+11. Hladek et al. (2019): compromisso largura do beam x erro de orientacao.
+12. Aroudi e Doclo (2020): controle por atencao com componentes oraculo e
+    estimados e preservacao parcial de pistas binaurais.
+13. Geirnaert et al. (2020) e Schiavon et al. (2026): requisitos de acuracia e
+    latencia do controle.
 
 SPEAR e GiN devem aparecer na metodologia ou discussao de datasets. CATSE,
 BinauralViT e Schuller sustentam as decisoes de causalidade, latencia e metricas.
-Os trabalhos de taxonomia e experiencia do usuario podem ser citados de forma
-mais economica para definir AAR e justificar a preservacao da cena.
+Heintz (2024), Hjortkjaer (2025), Culling (2023) e Lu e Brimijoin (2022) entram
+na discussao de leis de ganho, sistemas fechados e erros de orientacao;
+Gaze-Guided Auditory Focus, apenas como precedente arquitetural. Os trabalhos de
+taxonomia e experiencia do usuario podem ser citados de forma mais economica
+para definir AAR e justificar a preservacao da cena.
+
+### Rastreamento de citacoes pendente
+
+Rastreamento separado das bases e nao somado a contabilidade do screening:
+
+1. Heintz et al. 2024 e Aroudi et al. 2021, *Algorithms* 14(10):287 (controle de
+   ganho cognitivo em malha fechada): para frente.
+2. Schiavon et al. 2026: para tras e para frente.
+3. Geirnaert et al. 2020 e a revisao de 2021 na IEEE Signal Processing Magazine:
+   para frente, filtrando por "gain control", "switch" e "latency".
+4. Grimm et al. 2018 e Hendrikse et al. 2018-2020 (linha de Oldenburg sobre
+   cabeca e olhar): para frente.
+5. Corey e Singer 2020, Han et al., FoVNet e Aurchestra: para tras e para
+   frente.
+6. Hladek et al. 2019, Lu e Brimijoin 2022, Best et al. 2017, Roverud et al.
+   2018, Favre-Felix et al. 2018 e Brimijoin et al. 2010: para frente.
+7. Itens conhecidos que nenhuma consulta retornou: Chen et al. 2024 (*sound
+   bubbles*), Mohapatra et al. 2026, Tesch e Gerkmann 2022/2023, He et al. 2026
+   (*CoHear*) e Papavasileiou et al. 2024.
 
 ## Resumo executivo
 
 O conjunto revisado confirma que a ideia geral do sistema e cientificamente
 plausivel e bem ancorada: AAR pode sobrepor conteudo controlado a cena real;
 fontes ou classes podem ser separadas e remixadas; orientacao, olhar, contexto ou
-sinais neurais podem expressar intencao; e saidas binaurais podem preservar
-pistas espaciais. A literatura recente, entretanto, ja demonstra varias dessas
-partes separadamente e, em Aurchestra, chega ao controle simultaneo de varias
-classes em tempo real.
+sinais neurais podem expressar intencao e dirigir ganhos por fonte; e saidas
+binaurais podem preservar pistas espaciais. A literatura ja demonstra essas
+partes e algumas combinacoes delas: Aurchestra controla varias classes em tempo
+real, Grimm pondera fontes por uma gaussiana no azimute do olhar, Hladek mede o
+compromisso entre largura do beam e erro de orientacao, Aroudi e Doclo decompoem
+um sistema guiado por atencao em componentes oraculo e estimados, e Geirnaert e
+Schiavon traduzem acuracia e latencia do controle em requisitos.
 
-O valor novo do estudo JAES deve ser a ponte quantitativa entre essas partes. O
-artigo pode determinar em quais geometrias uma politica gaussiana simples e
-estavel, quanto atraso e vazamento o reforco tolera, como essas tolerancias mudam
-entre HATS e configuracoes de microfone e onde separadores reais caem em relacao
-ao oraculo. Esse enquadramento e mais preciso, menos vulneravel a precedentes e
-mais util para projetar um sistema implementavel.
+Nenhum dos textos lidos, porem, avalia em audio uma politica geometrica continua
+sobre objetos separados somados a uma cena binaural preservada, com atraso e
+vazamento varridos como eixos e separadores reais posicionados na superficie
+resultante. O valor novo do estudo JAES deve ser essa ponte quantitativa: em
+quais geometrias uma politica gaussiana simples e estavel, quanto atraso e
+vazamento o reforco tolera, como essas tolerancias mudam entre HATS e
+configuracoes de microfone e onde separadores reais caem em relacao ao oraculo.
+Esse enquadramento e mais preciso, menos vulneravel a precedentes e mais util
+para projetar um sistema implementavel.

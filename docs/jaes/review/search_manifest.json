@@ -14,7 +14,8 @@
       "sha256": "2f4e575139b07a71cf5080ca759cdc611e1dba22be3a278b359acd37eb197a3e",
       "raw_record_count": 207,
       "records_with_abstract": 203,
-      "records_with_doi": 169
+      "records_with_doi": 169,
+      "query_id": "Q1"
     },
     {
       "database": "Scopus",
@@ -27,7 +28,36 @@
       "sha256": "7da0d9eb97c2bb5888a736d622e0a7e6bf1431e1b81fd45c9523e7d7b5bca807",
       "raw_record_count": 332,
       "records_with_abstract": 329,
-      "records_with_doi": 240
+      "records_with_doi": 240,
+      "query_id": "Q1"
+    },
+    {
+      "query_id": "Q2",
+      "database": "Web of Science Core Collection",
+      "database_id": "wos",
+      "search_date": "2026-12-07",
+      "field": "TS",
+      "query": "TS=(\n  ((\"hearing aid*\" OR hearable* OR earable* OR \"augmented hearing\" OR \"smart glasses\" OR \"listening device*\")\n   AND (\"head orientation\" OR \"head movement*\" OR \"head tracking\" OR gaze OR \"attention decoding\" OR \"visually guided\")\n   AND (steer* OR \"gain control\" OR beamform* OR remix* OR \"source separation\" OR \"speech enhancement\" OR \"speech extraction\"))\n  OR\n  ((\"source remixing\" OR \"binaural remixing\" OR \"per-source gain\" OR \"source-specific gain\" OR \"soundscape control\" OR \"auditory scene control\")\n   AND (latency OR delay OR leakage OR crosstalk OR distortion OR artifact*))\n)",
+      "export_file": "wos/query-complementary.bib",
+      "export_format": "BibTeX",
+      "sha256": "d365b39ed06e9ee012f629a93a70438972150272e3cd78e29da36fbccd49e80a",
+      "raw_record_count": 54,
+      "records_with_abstract": 54,
+      "records_with_doi": 44
+    },
+    {
+      "query_id": "Q2",
+      "database": "Scopus",
+      "database_id": "scopus",
+      "search_date": "2026-12-07",
+      "field": "TITLE-ABS-KEY",
+      "query": "TITLE-ABS-KEY(\n  ((\"hearing aid*\" OR hearable* OR earable* OR \"augmented hearing\" OR \"smart glasses\" OR \"listening device*\")\n   AND (\"head orientation\" OR \"head movement*\" OR \"head tracking\" OR gaze OR \"attention decoding\" OR \"visually guided\")\n   AND (steer* OR \"gain control\" OR beamform* OR remix* OR \"source separation\" OR \"speech enhancement\" OR \"speech extraction\"))\n  OR\n  ((\"source remixing\" OR \"binaural remixing\" OR \"per-source gain\" OR \"source-specific gain\" OR \"soundscape control\" OR \"auditory scene control\")\n   AND (latency OR delay OR leakage OR crosstalk OR distortion OR artifact*))\n)",
+      "export_file": "scopus/query-complementary.bib",
+      "export_format": "BibTeX",
+      "sha256": "7c8cefec83614537cda8ec63cc69d873d5d6f3f3453bd4bd6f8baeb2fe162c27",
+      "raw_record_count": 73,
+      "records_with_abstract": 73,
+      "records_with_doi": 70
     }
   ],
   "deduplication": {
@@ -77,5 +107,40 @@
       "Earlier taxonomy extraction is superseded here by the 2024 grounded-theory taxonomy and definition.": 1,
       "Directional-microphone proof of concept without separated source objects, remixing, or separator requirements.": 1
     }
+  },
+  "query_2": {
+    "description": "Listener-steered hearing devices (head orientation, gaze or decoded attention driving gain, beamforming or extraction); screened together with Q1 as a single review.",
+    "deduplication": {
+      "method": "Exact normalized DOI, followed by normalized title",
+      "raw_total": 127,
+      "duplicates_between_databases": 52,
+      "records_already_in_Q1": 5,
+      "studies_already_in_Q1": 3,
+      "unique_new_records": 70
+    },
+    "screening_results": {
+      "include_core": 14,
+      "include_supporting": 13,
+      "exclude": 43,
+      "priority_A_read_now": 10,
+      "priority_B_read_if_time": 14,
+      "priority_C_reference_only": 3,
+      "records_with_abstract": 70,
+      "record_level_decisions": "complementary_screening.json"
+    }
+  },
+  "combined_review": {
+    "unique_records_screened": 412,
+    "include_core": 33,
+    "include_supporting": 21,
+    "exclude": 358,
+    "priority_A_read_now": 24,
+    "priority_B_read_if_time": 26,
+    "priority_C_reference_only": 4,
+    "full_text_reviewed": 37,
+    "documents": [
+      "SCREENING.md",
+      "FULL_TEXT_REVIEW.md"
+    ]
   }
 }
