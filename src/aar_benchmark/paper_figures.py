@@ -533,14 +533,6 @@ def fig_haspi_degree_of_freedom(pairs: pd.DataFrame, x: str, x_label: str, x_ord
                 axis.sharey(axes[row, 0])
             if row == 1:
                 axis.set_xlabel(x_label)
-    # sharey() is joined after plotting, so the shared row takes the first panel's
-    # limits and could clip a wider band in the next one (fig. 6d, 6 dyads): fit
-    # each row to the union of its panels' data.
-    for row_axes in axes:
-        low = min(a.dataLim.y0 for a in row_axes)
-        high = max(a.dataLim.y1 for a in row_axes)
-        pad = 0.05 * (high - low)
-        row_axes[0].set_ylim(low - pad, high + pad)
     axes[0, 0].set_ylabel("ΔHASPI vs. UNPROC")
     axes[1, 0].set_ylabel("ΔHASPI vs. ORACLE0")
     axes[0, 0].legend(title=HASPI_PROFILE_NOTE, fontsize=7.5, title_fontsize=7.5, ncol=2)
