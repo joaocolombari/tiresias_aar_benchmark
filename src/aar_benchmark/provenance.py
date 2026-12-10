@@ -146,25 +146,3 @@ def configure_cache(run_dir: Path) -> None:
     os.environ["AAR_METRIC_CACHE"] = str((run_dir / "checkpoints" / "metric_cells").resolve())
     for name in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS", "NUMBA_NUM_THREADS"):
         os.environ.setdefault(name, "1")
-
-
-def preparation_payload(config: Any) -> dict[str, Any]:
-    return {
-        "seed": config.seed, "audio": config.audio, "spatial": config.spatial,
-        "ears": config.ears_root.resolve().as_posix(),
-        "sofa": config.mmhr_sofa, "speakers": config.speaker_counts,
-        "segments": config.segments_per_speaker, "scenes": config.scene_counts,
-        "frozen_manifest": config.frozen_manifest,
-        "implementation": implementation("datasets", "spatial", "attention", "pipeline"),
-    }
-
-
-def require_compatible_run(config: Any, run_dir: Path) -> None:
-    path = run_dir / "preparation_fingerprint.json"
-    if not path.is_file():
-        raise ValueError("Legacy run has no preparation fingerprint. Preserve it and use a new run-id.")
-    if json.loads(path.read_text())["fingerprint"] != fingerprint(preparation_payload(config)):
-        raise ValueError("Scene preparation changed; preserve the previous run and use a new run-id.")
-    for name, expected in json.loads(path.read_text()).get("inputs", {}).items():
-        if not Path(name).is_file() or file_digest(Path(name)) != expected:
-            raise ValueError(f"Prepared speech input changed: {Path(name).name}; use a new run-id.")

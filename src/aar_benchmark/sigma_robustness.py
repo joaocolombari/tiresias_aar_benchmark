@@ -574,3 +574,49 @@ def run_sigma_robustness(config: BenchmarkConfig, run_dir: Path,
         "outputs": [str(p.relative_to(run_dir)) for p in (*outputs, report)],
     }, indent=2, default=str))
     return (*outputs, report)
+
+
+def sigma_star_cross_validation(pair_scores: pd.DataFrame, maximum_gain_db: float) -> pd.DataFrame:
+    """Leave-one-dyad-out check of the MBSTOI-best width (no new simulation).
+
+    For every held-out dyad, separation and tau, sigma* is the width of the
+    absolute grid that maximises the mean angular-mean ΔMBSTOI vs. UNPROC over
+    the *other* dyads; the held-out dyad is then scored at that width, at the
+    in-sample sigma* (selected on all dyads, optimistic) and at the analytical
+    width (fixed a priori, sigma = 0.4 Δ with the circular correction). Only the
+    ideal-separation, direct-path rows at the gain ceiling G are used.
+    """
+    frame = pair_scores.copy()
+    if "sigma_policy" in frame:
+        frame = frame.loc[frame["sigma_policy"].fillna("grid") == "grid"]
+    direct = frame["direct_path"].astype(str).str.lower().isin(["true", "1", "1.0"])
+    frame = frame.loc[direct & np.isclose(frame["maximum_gain_db"], maximum_gain_db)
+                      & np.isinf(frame["separator_sdr_db"])].copy()
+    frame["delta"] = frame["angular_mean_mbstoi"] - frame["angular_mean_mbstoi_unprocessed"]
+    frame["dyad"] = frame["pair_id"].astype(str)
+    frame["sigma_key"] = frame["sigma_deg"].round(6)
+    analytical = frame.loc[np.isclose(frame["sigma_multiplier"], 1.0)]
+    common = set.intersection(*frame.groupby("source_separation_deg")["sigma_key"].apply(set))
+    grid = frame.loc[frame["sigma_key"].isin(common)]
+    if len(common) < 2 or grid["dyad"].nunique() < 3:
+        raise ValueError("cross-validation needs an absolute sigma grid and at least three dyads")
+    per_dyad = grid.groupby(["source_separation_deg", "estimate_delay_ms", "sigma_key", "dyad"])["delta"].mean()
+    analytic = analytical.groupby(["source_separation_deg", "estimate_delay_ms", "dyad"]).agg(
+        delta=("delta", "mean"), sigma=("sigma_deg", "first"))
+    rows = []
+    for (separation, delay), cell in per_dyad.groupby(level=[0, 1]):
+        table = cell.droplevel([0, 1]).unstack("dyad")  # sigma x dyad
+        in_sample = float(table.mean(axis=1).idxmax())
+        for dyad in table.columns:
+            chosen = float(table.drop(columns=dyad).mean(axis=1).idxmax())
+            reference = analytic.loc[(separation, delay, dyad)]
+            rows.append({"source_separation_deg": float(separation), "estimate_delay_ms": float(delay),
+                         "held_out_dyad": dyad, "sigma_star_lodo_deg": chosen,
+                         "sigma_star_in_sample_deg": in_sample, "analytical_sigma_deg": float(reference["sigma"]),
+                         "delta_at_lodo_sigma": float(table.loc[chosen, dyad]),
+                         "delta_at_in_sample_sigma": float(table.loc[in_sample, dyad]),
+                         "delta_at_analytical_sigma": float(reference["delta"]),
+                         "delta_at_held_out_best": float(table[dyad].max())})
+    result = pd.DataFrame(rows)
+    result["lodo_minus_analytical"] = result["delta_at_lodo_sigma"] - result["delta_at_analytical_sigma"]
+    return result

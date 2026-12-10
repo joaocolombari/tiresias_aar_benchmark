@@ -1,0 +1,224 @@
+# JAES special issue (audio for extended reality): the complete study.
+#
+#   aar-benchmark run-all --config configs/jaes.yaml --run-dir outputs/<id>
+#
+# Every result, figure and table of the manuscript is produced from this file into
+# one run directory (see src/aar_benchmark/runner.py for the layout). Delays given
+# in samples are at 44.1 kHz.
+#
+# Protocol in one paragraph: six speaker-disjoint EARS dyads (regular style, 4 s),
+# KEMAR HRIRs, target and interferer at equal level, head-orientation driven Gaussian
+# attention gains with the analytical width sigma = 0.4 Δ (circular correction above
+# 120 deg) and gain ceiling G = 20 dB, remix y = x + (g_T - 1) ŝ_T + (g_I - 1) ŝ_I.
+# The oracle stages perturb ŝ with an estimate delay tau and symmetric leakage; the
+# network stage replaces ŝ_T with the output of real causal separators.
+#
+# Dyads: there are only twelve validation speakers (p090-p101), used once each in
+# six disjoint dyads; there is no held-out speaker set. Every stage therefore
+# evaluates the same six dyads (pair_selection_mode: reuse_sigma_validation).
+# Intervals are across these dyads. The analytical width is fixed a priori; the
+# MBSTOI-best width of Fig. 2 is selected in sample and is checked out of sample
+# by leave-one-dyad-out (figS_sigma_star_lodo).
+experiment_id: jaes
+seed: 20261202
+paths:
+  ears_root: "../datasets/EARS"
+  mmhr_sofa: "../datasets/MMHR-HRIR/KEMAR_s.sofa"
+  output_root: "../outputs"
+audio:
+  sample_rate_hz: 44100
+  segment_duration_s: 4.0
+  source_rms_dbfs: -26.0
+speech:
+  # Brian's scene manifest (ears-scenes-v2): target = speaker_A, each item cut to
+  # Brian's 6 s excerpt and evaluated from its first sample. Built with
+  # scripts/build_brian_scene_manifest.py; the pairs come from this file.
+  frozen_manifest: manifests/jaes_kemar_g20_brian_val6_speech.json
+  speakers:
+    train: 2
+    validation: 2
+    test: 2
+  segments_per_speaker: 1
+  scenes:
+    train: 1
+    validation: 1
+    test: 1
+spatial:
+  receiver_indices: [0, 1]
+  elevation_deg: 0.0
+  positive_azimuth_direction: left
+  geometries_deg:
+    - [-15.0, 15.0]
+    - [-30.0, 30.0]
+    - [-60.0, 0.0]
+    - [0.0, 60.0]
+attention:
+  head_yaw_mode: source_a
+  head_yaw_deg: 0.0
+  sigma_deg: 30.0
+  maximum_gain_db: 20.0
+spatial_envelope:
+  # Fig. 1: analytical ΔTIR envelope (no audio).
+  hrir_configurations:
+    - hats: KEMAR
+      microphone: ears
+      sofa_path: "../datasets/MMHR-HRIR/KEMAR_s.sofa"
+      receiver_indices: [0, 1]
+  scene_centers_deg: [-60, -50, -40, -30, -20, -10, 0, 10, 20, 30, 40, 50, 60]
+  source_separations_deg: [10, 20, 30, 40, 50, 60, 70, 80, 90, 100, 110, 120, 130, 140, 150, 160, 170, 180]
+  source_azimuth_range_deg: [-180, 180]
+  sigma_values_deg: [2, 4, 6, 8, 10, 12, 14, 16, 18, 20, 22, 24, 26, 28, 30, 32, 34, 36, 38, 40, 42, 44, 46, 48, 50, 52, 54, 56, 58, 60, 62, 64, 66, 68, 70, 72, 74, 76, 78, 80, 82, 84, 86, 88, 90]
+sigma_intelligibility:
+  # Dyad and MBSTOI settings shared by the stages below (no stage of its own).
+  enabled: true
+  speech_styles: [regular]
+  pairs_per_style: 6
+  pair_selection_mode: reuse_sigma_validation
+  head_angle_step_deg: 4
+  interferer_sides: [-1, 1]
+  candidate_mode: coarse_to_fine
+  coarse_sigma_step_deg: 4
+  refinement_radius_deg: 4
+  geometric_top_k: 3
+  fixed_sigma_values_deg: []
+  evaluation_duration_s: 2.0
+  mbstoi_grid_coarseness: 1
+  practical_equivalence_margin: 0.01
+  bootstrap_samples: 5000
+  bootstrap_seed: 20261203
+  convergence_enabled: true
+  convergence_separation_deg: 60
+  convergence_pair_count: 3
+  convergence_head_angle_step_deg: 2
+  convergence_mbstoi_tolerance: 0.005
+  workers: 0
+sigma_robustness:
+  # Fig. 2: absolute sigma grid x tau, angular mean over head orientations.
+  enabled: true
+  speech_styles: [regular]
+  pairs_per_style: 6
+  pair_selection_mode: reuse_sigma_validation
+  evaluation_duration_s: 4.0
+  source_separations_deg: [10, 20, 40, 60, 80, 100, 120, 140, 160, 180]
+  head_angle_step_deg: 20
+  interferer_sides: [-1, 1]
+  estimate_delays_samples: [0, 64, 96, 192, 256, 384, 512, 768]
+  leakage_sdr_db: [.inf]
+  sigma_multipliers: [1.0]
+  sigma_values_deg: [2, 6, 10, 14, 18, 22, 26, 30, 34, 38, 42, 46, 50, 54, 58, 62, 66, 70, 74, 78, 82, 86, 90]
+  practical_margin: 0.01
+  bootstrap_samples: 5000
+  bootstrap_seed: 20261206
+  workers: 0
+impairment_surface:
+  # Figs. 3-5: tau x leakage at the analytical sigma, head static on the target.
+  enabled: true
+  speech_styles: [regular]
+  pairs_per_style: 6
+  pair_selection_mode: reuse_sigma_validation
+  evaluation_duration_s: 4.0
+  source_separations_deg: [10, 20, 40, 60, 80, 90, 100, 120, 140, 160, 180]
+  head_angle_mode: target
+  head_angle_step_deg: 20
+  interferer_sides: [-1, 1]
+  estimate_delays_samples: [0, 64, 96, 192, 256, 384, 512, 768]
+  leakage_sdr_db: [.inf, 40, 30, 20, 10, 7.5, 5, 2.5, 0]
+  sigma_multipliers: [1.0]
+  practical_margin: 0.01
+  bootstrap_samples: 5000
+  bootstrap_seed: 20261208
+  workers: 0
+gain_sweep:
+  # Fig. 7: gain ceiling G x tau x leakage; "reinforcement only" drops the direct path.
+  enabled: true
+  speech_styles: [regular]
+  pairs_per_style: 6
+  pair_selection_mode: reuse_sigma_validation
+  evaluation_duration_s: 4.0
+  source_separations_deg: [10, 20, 30, 40, 50, 60, 70, 80, 90, 100, 110, 120, 130, 140, 150, 160, 170, 180]
+  head_angle_mode: target
+  head_angle_step_deg: 20
+  interferer_sides: [-1, 1]
+  estimate_delays_samples: [0, 64, 96, 192, 256, 384, 512, 768]
+  leakage_sdr_db: [.inf, 20, 10]
+  sigma_multipliers: [1.0]
+  maximum_gains_db: [6, 10, 15, 20]
+  include_reinforcement_only: true
+  practical_margin: 0.01
+  bootstrap_samples: 5000
+  bootstrap_seed: 20261207
+  workers: 0
+system_requirements:
+  # Supplementary control path: head-tracking delay x angular velocity (MBSTOI).
+  enabled: true
+  speech_styles: [regular]
+  pairs_per_style: 6
+  pair_selection_mode: reuse_sigma_validation
+  evaluation_duration_s: 4.0
+  source_separations_deg: [10, 20, 30, 40, 60, 80, 90, 100, 120, 140, 160, 180]
+  sigma_policy: analytical_circular
+  complete_cycles: false
+  sigma_to_separation_ratio: 0.4
+  interferer_sides: [-1, 1]
+  control_delays_ms: [0, 20, 40, 80, 120, 160, 200]
+  angular_velocities_deg_s: [30, 60, 120]
+  separator_sdr_candidate_mode: coarse_to_fine
+  coarse_leakage_sdr_db: [.inf, 40, 30, 20, 10, 0]
+  leakage_sdr_db: [.inf, 40, 35, 30, 27.5, 25, 22.5, 20, 17.5, 15, 12.5, 10, 7.5, 5, 2.5, 0]
+  dynamic_hrir_step_deg: 2
+  bootstrap_samples: 5000
+  bootstrap_seed: 20261204
+  workers: 0
+haspi_requirements:
+  # Fig. 6 (leakage, tau = 0) and the supplementary HASPI control path. Bisgaard
+  # profiles NH, N3, S2; raw HASPI and B (unprocessed scene amplified to the output level).
+  enabled: true
+  audiogram_csv: "../src/aar_benchmark/resources/bisgaard_2010_audiograms.csv"
+  profiles: [NH, N3, S2]
+  level_variants: [raw, B]
+  presentation_level_db_spl: 65
+  source_separations_deg: [30, 60, 90, 120, 180]
+  control_delays_ms: [0, 20, 40]
+  angular_velocities_deg_s: [30, 60, 120]
+  separator_sdr_db: [.inf, 40, 30, 20, 10, 7.5, 5, 2.5, 0]
+  bootstrap_samples: 5000
+  bootstrap_seed: 20261205
+  workers: 0
+networks:
+  # Fig. 8 and the network tables: Brian's six diagnostic-013 causal MIMO TasNets
+  # (best.pt within 60 epochs), from the pinned submodule (scripts/setup.sh).
+  enabled: true
+  repository: "../external/jaes-special-issue-nov26"
+  expected_commit: 8a3dfd5100fc63ad6eccf3284a28e024648d8074
+  checkpoints:
+    - {name: NET-RAW, path: runs/diagnostic-013/trained/NET-RAW/best.pt,
+       sha256: 72a5b9e4c317f244ed3ab67f6936c9c3ab1dde1ac3d6cdcf47190867164ad85f}
+    - {name: SMALL-RAW, path: runs/diagnostic-013/trained/SMALL-RAW/best.pt,
+       sha256: e98980a2fb595a721215b226c6534f84f9cb962ed06400004039d528434a436f}
+    - {name: SMALL-RAW-JIT4, path: runs/diagnostic-013/trained/SMALL-RAW-JIT4/best.pt,
+       sha256: 23f1e6f680fd61877dbc4771796e32fd78dbb6a8c32cc2ee923ef18bcaf9af4f}
+    - {name: SMALL-RAW-L16, path: runs/diagnostic-013/trained/SMALL-RAW-L16/best.pt,
+       sha256: 78c1eca1b4d96f45bad495e3945e7c7a0f9b86a431cb209de9361a47a06b9c11}
+    - {name: SMALL-REF-L16, path: runs/diagnostic-013/trained/SMALL-REF-L16/best.pt,
+       sha256: f04ad1d7989356a8cce44927e82d855b1da69739369edbffa2f98a6f0b1cf743}
+    - {name: SMALL-REF-JIT4-L16, path: runs/diagnostic-013/trained/SMALL-REF-JIT4-L16/best.pt,
+       sha256: 35f7112b90d5eac8a378bc93ae2dd368d3703cc01e0cbab054e02c1af733084f}
+  speech_styles: [regular]
+  pairs_per_style: 6
+  evaluation_duration_s: 4.0
+  # The impairment-surface separations (same axis as Figs. 3-5) plus 30 deg for HASPI.
+  # 10 deg is outside training (interferer |az| > 10 deg).
+  source_separations_deg: [10, 20, 30, 40, 60, 80, 90, 100, 120, 140, 160, 180]
+  interferer_sides: [-1, 1]
+  # Look-direction error (target off the head, towards the interferer): fp32 only.
+  target_offsets_deg: [0, 4, 10]
+  # HASPI: fp32, delta = 0, the HASPI separations of Fig. 6.
+  haspi_separations_deg: [30, 60, 90, 120, 180]
+  precisions: [fp32, fp16, int8]
+  # Interferer stream of the attention law: D(x) - ŝ_T (residual) or none (Brian's table).
+  interferer_stream: residual
+  timing_repeats: 5
+  workers: 0
+oracles:
+  delay_samples: [0, 64, 96, 192, 256, 384, 512, 768]
+  leakage_sdr_db: [.inf, 40, 35, 30, 27.5, 25, 22.5, 20, 17.5, 15, 12.5, 10, 7.5, 5, 2.5, 0]

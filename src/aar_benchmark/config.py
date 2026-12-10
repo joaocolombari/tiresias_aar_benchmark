@@ -13,6 +13,8 @@ from .models import (
     BenchmarkConfig,
     HrirConfiguration,
     HaspiRequirementsConfig,
+    NetworkCheckpoint,
+    NetworksConfig,
     OracleCondition,
     SpatialConfig,
     SpatialEnvelopeConfig,
@@ -82,7 +84,53 @@ def load_config(path: str | Path) -> BenchmarkConfig:
             config.spatial_envelope.source_separations_deg,
             config.audio.segment_duration_s,
         )
+    blocks["networks"] = _parse_networks(_mapping(raw.get("networks", {}), "networks"),
+                                         Path(path).resolve().parent)
     return replace(config, **blocks)
+
+
+PRECISIONS = ("fp32", "fp16", "int8")
+
+
+def _parse_networks(raw: dict[str, Any], base: Path) -> NetworksConfig:
+    if not raw or not raw.get("enabled", False):
+        return NetworksConfig()
+    resolve = lambda value: (base / Path(str(value))).resolve()  # noqa: E731
+    repository = resolve(raw.get("repository", ""))
+    checkpoints = []
+    for row in raw.get("checkpoints", []):
+        row = _mapping(row, "networks.checkpoints[]")
+        if not {"name", "path", "sha256"} <= set(row):
+            raise ConfigError("networks.checkpoints entries need name, path and sha256")
+        checkpoints.append(NetworkCheckpoint(str(row["name"]), repository / str(row["path"]),
+                                             str(row["sha256"]).lower()))
+    if not checkpoints:
+        raise ConfigError("networks.enabled requires at least one checkpoint")
+    floats = lambda key, default: tuple(float(v) for v in raw.get(key, default))  # noqa: E731
+    settings = NetworksConfig(
+        enabled=True, repository=repository, expected_commit=str(raw.get("expected_commit", "")),
+        checkpoints=tuple(checkpoints),
+        speech_styles=tuple(str(v) for v in raw.get("speech_styles", ["regular"])),
+        pairs_per_style=int(raw.get("pairs_per_style", 6)),
+        evaluation_duration_s=float(raw.get("evaluation_duration_s", 4.0)),
+        source_separations_deg=floats("source_separations_deg", [20, 60, 120]),
+        interferer_sides=tuple(int(v) for v in raw.get("interferer_sides", [-1, 1])),
+        target_offsets_deg=floats("target_offsets_deg", [0]),
+        haspi_separations_deg=floats("haspi_separations_deg", []),
+        precisions=tuple(str(v) for v in raw.get("precisions", list(PRECISIONS))),
+        interferer_stream=str(raw.get("interferer_stream", "residual")),
+        timing_repeats=int(raw.get("timing_repeats", 5)),
+        workers=int(raw.get("workers", 0)),
+    )
+    if settings.precisions[:1] != ("fp32",) or not set(settings.precisions) <= set(PRECISIONS):
+        raise ConfigError(f"networks.precisions must start with fp32 and use {PRECISIONS}")
+    if settings.interferer_stream not in {"residual", "none"}:
+        raise ConfigError("networks.interferer_stream must be residual or none")
+    if 0.0 not in settings.target_offsets_deg:
+        raise ConfigError("networks.target_offsets_deg must include 0")
+    if not set(settings.haspi_separations_deg) <= set(settings.source_separations_deg):
+        raise ConfigError("networks.haspi_separations_deg must be a subset of source_separations_deg")
+    return settings
 
 
 def _load_config(path: str | Path) -> BenchmarkConfig:

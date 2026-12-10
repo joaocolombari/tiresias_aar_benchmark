@@ -166,6 +166,40 @@ class SigmaRobustnessConfig:
 
 
 @dataclass(frozen=True)
+class NetworkCheckpoint:
+    name: str
+    path: Path
+    sha256: str
+
+
+@dataclass(frozen=True)
+class NetworksConfig:
+    """Real causal separators (Brian's diagnostic-013 nets) inside the attention law.
+
+    Every network sees the binaural mixture with the head on the target and returns
+    the binaural target image in the look direction (0 deg). The interferer stream
+    of the attention law is ``x - s_hat_A`` (residual) or absent (none).
+    """
+    enabled: bool = False
+    repository: Path = Path("")
+    expected_commit: str = ""
+    checkpoints: tuple[NetworkCheckpoint, ...] = ()
+    speech_styles: tuple[str, ...] = ("regular",)
+    pairs_per_style: int = 6
+    evaluation_duration_s: float = 4.0
+    source_separations_deg: tuple[float, ...] = (20.0, 60.0, 120.0)
+    interferer_sides: tuple[int, ...] = (-1, 1)
+    # Look-direction error: the target sits delta deg off the head (towards the
+    # interferer) while the network still extracts 0 deg. fp32 and MBSTOI only.
+    target_offsets_deg: tuple[float, ...] = (0.0,)
+    haspi_separations_deg: tuple[float, ...] = ()
+    precisions: tuple[str, ...] = ("fp32", "fp16", "int8")
+    interferer_stream: str = "residual"
+    timing_repeats: int = 5
+    workers: int = 0
+
+
+@dataclass(frozen=True)
 class BenchmarkConfig:
     experiment_id: str
     seed: int
@@ -243,6 +277,7 @@ class BenchmarkConfig:
     impairment_surface: SigmaRobustnessConfig = field(default_factory=SigmaRobustnessConfig)
     delay_surface: SigmaRobustnessConfig = field(default_factory=SigmaRobustnessConfig)
     gain_sweep: SigmaRobustnessConfig = field(default_factory=SigmaRobustnessConfig)
+    networks: NetworksConfig = field(default_factory=NetworksConfig)
     haspi_requirements: HaspiRequirementsConfig = field(
         default_factory=lambda: HaspiRequirementsConfig(
             enabled=False,

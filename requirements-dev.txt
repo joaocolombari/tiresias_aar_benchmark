@@ -1,1 +1,1 @@
--e .[metrics,intelligibility,dev]
+-e .[intelligibility,networks,dev]

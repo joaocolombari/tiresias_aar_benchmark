@@ -1,5 +1,5 @@
 # Copied from Brian's aar_pilot/fast_mbstoi.py (brian-causal-aar-validation, sha256 4b86900d...7ea0)
-# on 2026-12-09 to use one MBSTOI implementation in both pipelines (DECISOES_2026-12-09, sec. 4).
+# on 2026-12-09 to use one MBSTOI implementation in both pipelines (decided 09/12/2026).
 # Numerically identical to aar_benchmark.fast_mbstoi and to clarity (<= 2.2e-16 on 20 G = 20 dB cells)
 # and ~2.7x faster at gridcoarseness = 1; at gridcoarseness = 10 the older module is faster.
 """Vectorised MBSTOI: same algorithm and parameters as clarity.evaluator.mbstoi.mbstoi.

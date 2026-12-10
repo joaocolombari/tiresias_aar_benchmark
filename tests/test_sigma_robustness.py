@@ -165,25 +165,6 @@ def test_run_writes_outputs_and_resumes_from_separation_checkpoints(tmp_path, mo
     assert calls == []  # every separation task was restored from its checkpoint
 
 
-def test_robustness_report_builds_figures(tmp_path, monkeypatch):
-    from aar_benchmark import sigma_robustness as module
-    from aar_benchmark.robustness_report import build_robustness_report
-    config, pair, hrir = _fixture(tmp_path)
-    settings = _settings(source_separations_deg=(30.0,), maximum_gains_db=(6.0, 10.0, 20.0),
-                         include_reinforcement_only=True)
-    config = replace(config, sigma_robustness=settings,
-                     spatial_envelope=replace(config.spatial_envelope, hrir_configurations=(hrir,)))
-    monkeypatch.setattr(module, "robustness_pairs", lambda _config: [pair])
-    run_dir = tmp_path / "run"
-    module.run_sigma_robustness(config, run_dir, metric=_fake_mbstoi)
-    outputs = build_robustness_report(run_dir, run_dir, tmp_path / "report", ("png",))
-    names = {path.name for path in outputs}
-    assert any(name.startswith("fig_sigma_degradation") for name in names)
-    assert any(name.startswith("fig_gain_benefit") for name in names)
-    assert "table_gain_between_hats.csv" in names
-    assert all(path.is_file() for path in outputs)
-
-
 def test_paper_figures_from_engine_runs(tmp_path, monkeypatch):
     from aar_benchmark import sigma_robustness as module
     from aar_benchmark.paper_figures import build_paper_figures
@@ -195,16 +176,16 @@ def test_paper_figures_from_engine_runs(tmp_path, monkeypatch):
     monkeypatch.setattr(module, "robustness_pairs", lambda _config: [pair])
     run_dir = tmp_path / "run"
     module.run_sigma_robustness(config, run_dir, metric=_fake_mbstoi)
-    outputs = build_paper_figures(run_dir, tmp_path / "paper", sigma_run=run_dir, surface_run=run_dir,
-                                  hrir=hrir.label, separations=(30.0,), fig2_delays_ms=(0.0, 5.0),
-                                  formats=("png",), frozen_gain_db=10.0)
+    module.run_sigma_robustness(config, run_dir / "impairment_surface", metric=_fake_mbstoi)
+    outputs = build_paper_figures(run_dir, tmp_path / "paper", hrir=hrir.label, separations=(30.0,),
+                                  fig2_delays_ms=(0.0, 5.0), formats=("png",), frozen_gain_db=10.0)
     names = {path.name for path in outputs}
     trials = pd.read_csv(run_dir / "metrics" / "sigma_robustness_trials.csv")
     assert {4.0, 8.0, 16.0} <= set(trials.sigma_deg.round(6))
     assert mbstoi_call_count(config) == len(trials) + len(trials.groupby(["head_yaw_deg", "interferer_side"]))
     assert {"fig02_sigma_policy_delay.png", "fig03_separator_sdr.png", "fig04_impairment_surface.png",
             "fig05_estimate_delay.png", "figS_analytical_width_curves.png"} <= names
-    # Fig. 4 from the surface keeps the pilot SDR grid (off-grid surface SDRs are dropped).
+    # Fig. 3 keeps its SDR axis (off-grid surface SDRs are dropped).
     from aar_benchmark import paper_figures
     monkeypatch.setattr(paper_figures, "FROZEN_GAIN_DB", 10.0)
     surface_pairs = pd.read_csv(run_dir / "metrics" / "sigma_robustness_pair_scores.csv")
@@ -212,15 +193,6 @@ def test_paper_figures_from_engine_runs(tmp_path, monkeypatch):
     figure = paper_figures.fig_separator_sdr_from_surface(pd.concat([surface_pairs, extra]), (30.0,))
     labels = [tick.get_text() for tick in figure.axes[0].get_xticklabels()]
     assert "12.5" not in labels and len(labels) == 2
-    # Fig. 4 from the surface needs no separator-SDR stage; the old source is opt-in.
-    assert not (run_dir / "metrics" / "separator_sdr_pair_scores.csv").exists()
-    legacy = build_paper_figures(run_dir, tmp_path / "legacy", surface_run=run_dir, hrir=hrir.label,
-                                 separations=(30.0,), formats=("png",), frozen_gain_db=10.0,
-                                 fig4_source="separator_sdr")
-    assert "fig03_separator_sdr.png" not in {path.name for path in legacy}
-    with pytest.raises(ValueError, match="fig4_source"):
-        build_paper_figures(run_dir, tmp_path / "bad", surface_run=run_dir, hrir=hrir.label,
-                            formats=("png",), frozen_gain_db=10.0, fig4_source="pilot")
 
 
 def test_paper_gain_ceiling_figure(tmp_path, monkeypatch):
@@ -232,10 +204,10 @@ def test_paper_gain_ceiling_figure(tmp_path, monkeypatch):
     config = replace(config, sigma_robustness=settings,
                      spatial_envelope=replace(config.spatial_envelope, hrir_configurations=(hrir,)))
     monkeypatch.setattr(module, "robustness_pairs", lambda _config: [pair])
-    run_dir = tmp_path / "gain"
-    module.run_sigma_robustness(config, run_dir, metric=_fake_mbstoi)
-    outputs = build_paper_figures(tmp_path / "empty", tmp_path / "paper", gain_run=run_dir,
-                                  hrir=hrir.label, separations=(30.0,), formats=("png",))
+    run_dir = tmp_path / "run"
+    module.run_sigma_robustness(config, run_dir / "gain_sweep", metric=_fake_mbstoi)
+    outputs = build_paper_figures(run_dir, tmp_path / "paper", hrir=hrir.label, separations=(30.0,),
+                                  formats=("png",))
     assert "fig07_gain_ceiling.png" in {path.name for path in outputs}
 
 
@@ -260,7 +232,7 @@ def test_sigma_star_policy_selection_and_figure(tmp_path, monkeypatch):
     surface = replace(_settings(source_separations_deg=(30.0,), sigma_multipliers=(1.0,)),
                       sigma_star_deg=table)
     surface_config = replace(config, sigma_robustness=surface)
-    surface_run = tmp_path / "surface"
+    surface_run = tmp_path / "run" / "impairment_surface"
     (surface_run / "metrics").mkdir(parents=True)
     star.to_csv(surface_run / "metrics" / "sigma_star_selection.csv", index=False)
     module.run_sigma_robustness(surface_config, surface_run, metric=_fake_mbstoi)
@@ -274,9 +246,8 @@ def test_sigma_star_policy_selection_and_figure(tmp_path, monkeypatch):
                            row.sigma_star_deg)
     ranking = pd.read_csv(surface_run / "metrics" / "sigma_robustness_ranking.csv")
     assert set(ranking.sigma_multiplier) == {1.0}
-    outputs = build_paper_figures(tmp_path / "empty", tmp_path / "paper", surface_run=surface_run,
-                                  hrir=hrir.label, separations=(30.0,), formats=("png",),
-                                  frozen_gain_db=10.0)
+    outputs = build_paper_figures(tmp_path / "run", tmp_path / "paper", hrir=hrir.label,
+                                  separations=(30.0,), formats=("png",), frozen_gain_db=10.0)
     assert {"fig04_impairment_surface.png", "fig05_estimate_delay.png"} <= {p.name for p in outputs}
 
 
@@ -288,7 +259,7 @@ def test_frozen_gain_must_exist(tmp_path, monkeypatch):
                      spatial_envelope=replace(config.spatial_envelope, hrir_configurations=(hrir,)))
     monkeypatch.setattr(module, "robustness_pairs", lambda _config: [pair])
     run_dir = tmp_path / "run"
-    module.run_sigma_robustness(config, run_dir, metric=_fake_mbstoi)
+    module.run_sigma_robustness(config, run_dir / "impairment_surface", metric=_fake_mbstoi)
     with pytest.raises(ValueError, match="frozen gain"):
-        build_paper_figures(tmp_path / "empty", tmp_path / "paper", surface_run=run_dir, hrir=hrir.label,
+        build_paper_figures(run_dir, tmp_path / "paper", hrir=hrir.label,
                             separations=(30.0,), formats=("png",), frozen_gain_db=20.0)

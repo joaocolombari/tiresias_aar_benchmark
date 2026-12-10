@@ -9,20 +9,15 @@ import pandas as pd
 import pytest
 import soundfile as sf
 
-from aar_benchmark.provenance import (atomic_csv, cached_metric, file_digest,
-    require_compatible_run)
+from aar_benchmark.provenance import atomic_csv, cached_metric, file_digest
 from aar_benchmark.sigma_intelligibility import (
     _task_checkpoint_path, select_ears_style_pairs, summarize_sigma_intelligibility)
 from aar_benchmark.system_requirements import (_checkpoint_token, control_duration_s, control_speech,
                                                run_system_requirements)
 from aar_benchmark.haspi_requirements import _checkpoint_token as haspi_token
 from aar_benchmark.metrics import spatial_cues, separator_metrics
-from aar_benchmark.statistics import precision_plan, write_comparison_groups
+from aar_benchmark.statistics import write_comparison_groups
 from aar_benchmark.manifests import freeze_manifest, read_frozen
-from aar_benchmark.pipeline import prepare_run
-from aar_benchmark.batches import materialize_batch, factorial_manifest
-from aar_benchmark.batches import run_adapter, collect_batches
-from aar_benchmark.pipeline import evaluate_separator
 from test_system_requirements import _fixture, _fake_mbstoi
 
 
@@ -162,32 +157,6 @@ def test_frozen_partitions_portable_disjoint_and_checked(tmp_path):
         select_ears_style_pairs(frozen)
 
 
-def test_materialization_is_bounded_resumable_and_checksummed(tmp_path):
-    config, _ = _corpus(tmp_path)
-    run_dir = prepare_run(config, "batch-test", evaluate_oracles=False)
-    manifest = factorial_manifest(config, run_dir)
-    assert len(pd.read_csv(manifest)) == 2
-    batch = materialize_batch(config, run_dir, 0, 1)
-    assert len(list((batch / "scenes").iterdir())) == 1
-    scene = next((batch / "scenes").iterdir())
-    digest = file_digest(scene / "mixture.wav")
-    assert materialize_batch(config, run_dir, 0, 1) == batch
-    assert file_digest(scene / "mixture.wav") == digest
-    require_compatible_run(config, batch)
-    (scene / "mixture.wav").write_bytes(b"corrupt")
-    with pytest.raises(ValueError, match="Batch audio changed"):
-        materialize_batch(config, run_dir, 0, 1)
-
-
-def test_resume_rejects_changed_preparation(tmp_path):
-    config, _ = _corpus(tmp_path)
-    directory = prepare_run(config, "resume-test", evaluate_oracles=False)
-    require_compatible_run(config, directory)
-    changed = replace(config, audio=replace(config.audio, source_rms_dbfs=-20))
-    with pytest.raises(ValueError, match="preparation changed"):
-        require_compatible_run(changed, directory)
-
-
 def test_spatial_diagnostics_known_gain_and_delay():
     rng = np.random.default_rng(42)
     mono = rng.normal(size=8000)
@@ -199,94 +168,6 @@ def test_spatial_diagnostics_known_gain_and_delay():
     scores = separator_metrics(reference, reference, reference, estimate, 8000)
     assert abs(scores["separator_a_ild_error_db"]) < 1e-10
     assert abs(scores["separator_a_itd_error_us"]) < 1e-10
-
-
-def test_validation_rejects_dense_step_coarser_than_reduced(tmp_path):
-    _fixture(tmp_path)
-    from aar_benchmark.validation import validate_local
-    with pytest.raises(ValueError, match="coarser"):
-        validate_local(tmp_path / "config.yaml", tmp_path / "out", dense_angle_step=30)
-
-
-def test_dense_reference_includes_reduced_winner(tmp_path):
-    from aar_benchmark.validation import reference_sigma_candidates
-    config, _, _ = _fixture(tmp_path)
-    reduced = pd.DataFrame({"source_separation_deg": [30., 30.],
-                            "intelligibility_rank": [1, 2], "sigma_deg": [24., 12.]})
-    candidates = reference_sigma_candidates(config, reduced, dense_sigma_step=20)
-    assert 24.0 in candidates[30.0]
-    assert 12.0 not in candidates[30.0]
-
-
-def test_validation_rejects_nonpositive_dense_steps(tmp_path):
-    from aar_benchmark.validation import validate_local
-    with pytest.raises(ValueError, match="must be positive"):
-        validate_local(tmp_path / "config.yaml", tmp_path / "out", dense_sigma_step=0)
-    with pytest.raises(ValueError, match="must be positive"):
-        validate_local(tmp_path / "config.yaml", tmp_path / "out", dense_angle_step=-5)
-
-
-def test_validation_status_serializes_numpy_scalars(tmp_path):
-    import json as _json
-    from aar_benchmark.provenance import atomic_text, canonical
-    status = {"status": "passed" if np.bool_(True) else "failed",
-              "model_checks": {"mbstoi_identity": np.float64(.99),
-                               "haspi_repeat_error": np.float32(0.)},
-              "conditions": [{"passed": np.bool_(False)}]}
-    path = tmp_path / "summary.json"
-    atomic_text(path, _json.dumps(canonical(status), indent=2))
-    body = _json.loads(path.read_text())
-    assert body["status"] == "passed"
-    assert body["conditions"][0]["passed"] is False
-
-
-def test_precision_planning_uses_dyads_and_flags_infeasibility(tmp_path):
-    data = pd.DataFrame({"pair_id": ["a", "b", "c"] * 2,
-                         "loss": [.1, -.1, 0] * 2})
-    path, output = tmp_path / "pilot.csv", tmp_path / "plan.json"
-    data.to_csv(path, index=False)
-    precision_plan(path, "loss", output, max_dyads=30)
-    body = json.loads(output.read_text())
-    assert body["conditions"][0]["development_dyads"] == 3
-    assert not body["conditions"][0]["feasible_under_cap"]
-
-
-def test_batch_adapter_evaluation_and_completeness_gate(tmp_path, monkeypatch):
-    import sys
-    config, _ = _corpus(tmp_path)
-    run_dir = prepare_run(config, "adapter-test", evaluate_oracles=False)
-    batch = materialize_batch(config, run_dir, 0, 2)
-    script = tmp_path / "perfect_adapter.py"
-    script.write_text(
-        "import json, shutil, sys\n"
-        "from pathlib import Path\n"
-        "scene, output = map(Path, sys.argv[1:3])\n"
-        "for name in ('A', 'B'):\n"
-        "    shutil.copyfile(scene / f'source_{name}.wav', output / f'estimate_{name}.wav')\n"
-        "meta = json.loads((scene / 'scene.json').read_text())\n"
-        "(output / 'result.json').write_text(json.dumps({'sample_rate_hz': meta['sample_rate_hz'], "
-        "'delay_samples': 0, 'model_revision': 'test-perfect', "
-        "'output_kind': 'independent_binaural_source_estimates'}))\n")
-    spec = tmp_path / "adapter.json"
-    spec.write_text(json.dumps({"command": [sys.executable, str(script), "{scene_dir}", "{output_dir}"]}))
-    estimates = tmp_path / "estimates"
-    assert run_adapter(batch, spec, estimates).is_file()
-    # Fast integration metric; real-model validation is a separate explicit gate.
-    monkeypatch.setattr("aar_benchmark.pipeline.binaural_intelligibility_metrics",
-        lambda *a, **kw: {"output_mbstoi": 1., "oracle_mbstoi": 1., "mbstoi_loss_vs_oracle": 0.})
-    evaluate_separator(config, batch, "PERFECT", estimates)
-    path = collect_batches(run_dir, "PERFECT")
-    frame = pd.read_csv(path)
-    assert len(frame) == 2
-    assert frame.output_snr_vs_oracle_db.min() > 100
-    assert frame.mbstoi_loss_vs_oracle.abs().max() == 0
-    assert frame.delay_measurement_status.eq("declared_only").all()
-    # Deliberate duplicate scene is rejected rather than pooled as another unit.
-    duplicate = run_dir / "batches" / "duplicate" / "metrics"
-    duplicate.mkdir(parents=True)
-    frame.to_csv(duplicate / "separator_PERFECT.csv", index=False)
-    with pytest.raises(ValueError, match="Overlapping batches"):
-        collect_batches(run_dir, "PERFECT")
 
 
 def test_haspi_estimate_delay_stage(tmp_path):

@@ -569,38 +569,12 @@ def _sdr_values_from_mbstoi(
     run_dir: Path,
     config: BenchmarkConfig,
 ) -> dict[float, tuple[float, ...]]:
-    path = run_dir / "metrics" / "separator_sdr_trials.csv"
-    if not path.is_file():
-        # A HASPI-only run (e.g. a new gain ceiling) need not repeat the MBSTOI
-        # separator grid: use the prespecified HASPI SDR subgrid as configured.
-        LOGGER.warning("separator-SDR MBSTOI results missing in %s; using the configured "
-                       "HASPI SDR subgrid", run_dir)
-        values = tuple(sorted(set(config.haspi_requirements.separator_sdr_db),
-                              key=lambda value: (not math.isinf(value), -value)))
-        return {float(sep): values for sep in config.haspi_requirements.source_separations_deg}
-    frame = pd.read_csv(path)
-    result: dict[float, tuple[float, ...]] = {}
-    for separation in config.haspi_requirements.source_separations_deg:
-        group = frame.loc[np.isclose(frame["source_separation_deg"], separation)]
-        available = {float(value) for value in group["separator_sdr_db"]}
-        missing = [
-            value
-            for value in config.haspi_requirements.separator_sdr_db
-            if value not in available
-        ]
-        if missing:
-            labels = ["inf" if math.isinf(value) else f"{value:g}" for value in missing]
-            raise ValueError(
-                f"HASPI SDR values missing at {separation:g} degrees: "
-                + ", ".join(labels)
-                + "; finish the MBSTOI fine stage first"
-            )
-        values = sorted(
-            set(config.haspi_requirements.separator_sdr_db),
-            key=lambda value: (not math.isinf(value), -value),
-        )
-        result[float(separation)] = tuple(values)
-    return result
+    """HASPI leakage grid: the configured ``haspi_requirements.separator_sdr_db`` at every
+    HASPI separation. It no longer depends on which MBSTOI stages ran before, so the
+    stage order of a run cannot change the HASPI grid."""
+    values = tuple(sorted(set(config.haspi_requirements.separator_sdr_db),
+                          key=lambda value: (not math.isinf(value), -value)))
+    return {float(sep): values for sep in config.haspi_requirements.source_separations_deg}
 
 
 def _checkpoint_token(

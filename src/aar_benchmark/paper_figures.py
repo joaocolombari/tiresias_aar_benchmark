@@ -1,7 +1,7 @@
 """Manuscript figure set for the JAES submission (single primary HATS).
 
-The figures follow the visual identity of :mod:`aar_benchmark.figures` and the
-notation frozen for the manuscript:
+The figures share one seaborn style (:func:`_style`) and the notation frozen
+for the manuscript:
 
 * every comparison is a signed difference ``Δmetric = metric(condition) -
   metric(reference)``; the references are ``UNPROC`` (no reinforcement),
@@ -31,13 +31,29 @@ import seaborn as sns  # noqa: E402
 from matplotlib.cm import ScalarMappable  # noqa: E402
 from matplotlib.colors import Normalize, TwoSlopeNorm  # noqa: E402
 
-from .figures import _audiogram_order, _style  # noqa: E402
 from .sigma_experiment import (  # noqa: E402
     ANALYTICAL_SIGMA_RATIO,
     analytical_angular_mean_delta_tir_db,
     analytical_circular_angular_mean_delta_tir_db,
     analytical_optimal_sigma_deg,
 )
+
+FIGURE_DPI = 200
+
+
+def _style() -> None:
+    sns.set_theme(context="paper", style="whitegrid", palette="colorblind")
+    plt.rcParams.update({
+        "font.size": 9, "axes.titlesize": 10, "axes.labelsize": 9, "legend.fontsize": 8,
+        "xtick.labelsize": 8, "ytick.labelsize": 8, "figure.dpi": FIGURE_DPI,
+        "savefig.dpi": FIGURE_DPI, "savefig.bbox": "tight", "svg.fonttype": "none"})
+
+
+def _audiogram_order(frame: pd.DataFrame) -> list[str]:
+    preferred = ["NH", "N1", "N2", "N3", "N4", "N5", "N6", "N7", "S1", "S2", "S3"]
+    present = {str(value) for value in frame["audiogram"].dropna().unique()}
+    return [value for value in preferred if value in present] + sorted(present - set(preferred))
+
 
 SEPARATION = "Angular source separation (deg)"
 TAU = "Source-estimate delay τ (ms)"
@@ -236,8 +252,9 @@ def _absolute_grid(frame: pd.DataFrame) -> pd.DataFrame:
 
 def fig_sigma_policy_delay(sigma_pairs: pd.DataFrame, delays_ms: Iterable[float]) -> plt.Figure:
     """ΔMBSTOI vs. UNPROC over sigma x separation, one panel per estimate delay
-    (circles: MBSTOI-best width; dashed: analytical width). The former width-policy
-    panel (a) was dropped as redundant with the maps (João, 09/12)."""
+    (circles: MBSTOI-best width, selected *in sample* on the dyads shown; dashed:
+    analytical width, fixed a priori). The out-of-sample check of the selected width
+    is :func:`fig_sigma_star_lodo` (leave one dyad out)."""
     frame = _frozen_protocol(sigma_pairs)
     frame = frame.loc[np.isinf(frame["separator_sdr_db"])].copy()
     frame["delta"] = frame["angular_mean_mbstoi"] - frame["angular_mean_mbstoi_unprocessed"]
@@ -273,7 +290,7 @@ def fig_sigma_policy_delay(sigma_pairs: pd.DataFrame, delays_ms: Iterable[float]
         axis.grid(False)
     fig.colorbar(ScalarMappable(norm=norm, cmap="mako"), ax=axes.tolist(), shrink=0.85,
                  label="Angular-mean ΔMBSTOI vs. UNPROC (mean over dyads)")
-    axes[0].annotate("circles: MBSTOI-best σ; dashed: analytical σ", (0.02, 0.98), xycoords="axes fraction",
+    axes[0].annotate("circles: in-sample MBSTOI-best σ (same dyads); dashed: analytical σ (a priori)", (0.02, 0.98), xycoords="axes fraction",
                      va="top", fontsize=7.5, color="white")
     fig.suptitle("Attention width: controller optimum and predicted intelligibility under estimate delay "
                  f"(G = {FROZEN_GAIN_DB:g} dB)", fontsize=11)
@@ -346,19 +363,7 @@ def _degree_of_freedom_figure(lines: pd.DataFrame, grid: pd.DataFrame, x: str, x
     return fig
 
 
-def fig_separator_sdr(pairs: pd.DataFrame, highlighted: Iterable[float]) -> plt.Figure:
-    frame = pairs.assign(delta_vs_unprocessed=pairs["mbstoi_gain_over_unprocessed"],
-                         delta_vs_oracle0=-pairs["mbstoi_loss_vs_ideal_separator"])
-    dyads = _dyad_average(frame, ["source_separation_deg", "separator_sdr_db"],
-                          ["delta_vs_unprocessed", "delta_vs_oracle0"])
-    chosen = _closest(dyads["source_separation_deg"], highlighted)
-    order = _sdr_order(dyads["separator_sdr_db"])
-    return _degree_of_freedom_figure(dyads, dyads, "separator_sdr_db", SDR, chosen, order,
-                                     _sdr_label, "Separator leakage tolerance (τ = 0, ∞ dB = ORACLE0)")
-
-
-# SDR grid (dB) of the separator-SDR stage (pilot_001) that Fig. 4 was first drawn
-# with; the surface-based Fig. 4 keeps this x axis so campaigns stay comparable.
+# Leakage-SDR axis of Fig. 3 (subset of the impairment-surface grid).
 FIG4_SDR_GRID_DB = (0.0, 2.5, 5.0, 7.5, 10.0, 20.0, 30.0, 40.0, math.inf)
 
 
@@ -715,34 +720,127 @@ def fig_gain_ceiling(gain_pairs: pd.DataFrame, haspi_gain: pd.DataFrame | None =
     return fig
 
 
+def fig_sigma_star_lodo(lodo: pd.DataFrame) -> plt.Figure:
+    """Supplementary: is the MBSTOI-best width of Fig. 2 better than the analytical one
+    out of sample? Leave one dyad out: sigma* chosen on the other dyads, scored on the
+    held-out one; mean over separations, ±band across held-out dyads."""
+    columns = [("delta_at_analytical_sigma", "analytical σ (a priori)", "-", "0.15"),
+               ("delta_at_lodo_sigma", "σ* chosen on the other dyads (out of sample)", "-", "#1b9e77"),
+               ("delta_at_in_sample_sigma", "σ* chosen on all dyads (in sample, Fig. 2)", "--", "#7570b3"),
+               ("delta_at_held_out_best", "best grid σ of the held-out dyad (oracle bound)", ":", "0.55")]
+    per_dyad = lodo.groupby(["held_out_dyad", "estimate_delay_ms"], as_index=False)[
+        [c for c, *_ in columns] + ["lodo_minus_analytical"]].mean()
+    fig, axes = plt.subplots(1, 2, figsize=(11.5, 4.2), constrained_layout=True)
+    for column, label, style, color in columns:
+        stats = per_dyad.groupby("estimate_delay_ms")[column].agg(["mean", "std", "count"])
+        xs, mean = stats.index.to_numpy(float), stats["mean"].to_numpy(float)
+        band = _band(stats["std"].to_numpy(float), stats["count"].to_numpy(float))
+        axes[0].fill_between(xs, mean - band, mean + band, color=color, alpha=0.12, linewidth=0)
+        axes[0].plot(xs, mean, style, marker="o", markersize=3.5, color=color, label=label)
+    stats = per_dyad.groupby("estimate_delay_ms")["lodo_minus_analytical"].agg(["mean", "std", "count"])
+    xs, mean = stats.index.to_numpy(float), stats["mean"].to_numpy(float)
+    band = _band(stats["std"].to_numpy(float), stats["count"].to_numpy(float))
+    axes[1].fill_between(xs, mean - band, mean + band, color="#1b9e77", alpha=0.15, linewidth=0)
+    axes[1].plot(xs, mean, marker="o", markersize=3.5, color="#1b9e77")
+    axes[1].axhline(0.0, **ZERO_LINE)
+    for index, axis in enumerate(axes):
+        axis.set_xticks(xs, [_tau_tick(v) for v in xs])
+        axis.tick_params(axis="x", labelrotation=90)
+        axis.set_xlabel(TAU)
+    axes[0].set_ylabel("Held-out ΔMBSTOI vs. UNPROC")
+    axes[0].set_title("(a) Held-out dyad, mean over separations", loc="left")
+    axes[0].legend(fontsize=7, loc="lower left")
+    axes[1].set_ylabel("ΔMBSTOI: out-of-sample σ* − analytical σ")
+    axes[1].set_title("(b) Paired gain of the selected width", loc="left")
+    fig.suptitle(f"Leave-one-dyad-out check of the MBSTOI-best width (ideal separation, G = {FROZEN_GAIN_DB:g} dB)"
+                 f"\n{_band_note()}", fontsize=10)
+    return fig
+
+
+def fig_networks(scores: pd.DataFrame, surface: pd.DataFrame | None) -> plt.Figure:
+    """Real networks (fp32, head on the target, no look-direction error).
+
+    (a) ΔMBSTOI vs. UNPROC against the angular separation, with ORACLE0 on the same
+    scenes; (b) the networks on the leakage axis of Fig. 3: oracle curve at τ = 0
+    (mean over the separations the networks were scored at) and each network at its
+    median equivalent leakage, with its delay D in the label.
+    """
+    frame = scores.loc[(scores["precision"] == "fp32") & (scores["target_offset_deg"] == 0)].copy()
+    frame["delta_vs_unprocessed"] = frame["mbstoi_network"] - frame["mbstoi_unprocessed"]
+    frame["oracle0"] = frame["mbstoi_oracle0"] - frame["mbstoi_unprocessed"]
+    networks = list(dict.fromkeys(frame["network"]))
+    palette = dict(zip(networks, sns.color_palette("colorblind", len(networks))))
+    fig, axes = plt.subplots(1, 2, figsize=(12.5, 4.6), constrained_layout=True)
+    dyads = frame.groupby(["network", "source_separation_deg", "pair_id"], as_index=False)[
+        ["delta_vs_unprocessed", "oracle0"]].mean()
+    for net in networks:
+        stats = dyads.loc[dyads["network"] == net].groupby("source_separation_deg")["delta_vs_unprocessed"].agg(
+            ["mean", "std", "count"])
+        xs, mean = stats.index.to_numpy(float), stats["mean"].to_numpy(float)
+        band = _band(stats["std"].to_numpy(float), stats["count"].to_numpy(float))
+        axes[0].fill_between(xs, mean - band, mean + band, color=palette[net], alpha=0.10, linewidth=0)
+        axes[0].plot(xs, mean, marker="o", markersize=3, color=palette[net], label=net)
+    oracle = dyads.loc[dyads["network"] == networks[0]].groupby("source_separation_deg")["oracle0"].mean()
+    axes[0].plot(oracle.index, oracle.values, "--", color="0.2", label="ORACLE0")
+    axes[0].axhline(0.0, **ZERO_LINE)
+    axes[0].set_xlabel(SEPARATION)
+    axes[0].set_ylabel("ΔMBSTOI vs. UNPROC")
+    axes[0].set_title("(a) Networks across angular separations", loc="left")
+    axes[0].legend(fontsize=7, loc="lower right")
+    seps = sorted(frame["source_separation_deg"].unique())
+    if surface is not None:
+        curve = _surface_deltas(surface)
+        curve = curve.loc[(curve["estimate_delay_ms"] == 0.0) & curve["source_separation_deg"].isin(seps)
+                          & np.isfinite(curve["separator_sdr_db"])]
+        if not curve.empty:
+            means = curve.groupby(["separator_sdr_db", "pair_id"])["delta_vs_unprocessed"].mean().groupby(
+                level=0).mean().sort_index()
+            axes[1].plot(means.index, means.values, "-", color="0.35", marker=".", label="oracle leakage, τ = 0")
+    if surface is not None:  # the same separations on both sides of the comparison
+        frame = frame.loc[frame["source_separation_deg"].isin(set(surface["source_separation_deg"]))]
+    per_net = frame.groupby(["network", "pair_id"]).agg(delta=("delta_vs_unprocessed", "mean"),
+                                                        leak=("leak_eq_db", "median"),
+                                                        delay=("delivery_samples", "first")).reset_index()
+    for net in networks:
+        part = per_net.loc[per_net["network"] == net]
+        band = _band(np.array([part["delta"].std()]), np.array([len(part)]))[0]
+        axes[1].errorbar(part["leak"].median(), part["delta"].mean(), yerr=band, fmt="o", color=palette[net],
+                         markersize=6, capsize=2, label=f"{net} (D = {int(part['delay'].iloc[0])})")
+    axes[1].axhline(0.0, **ZERO_LINE)
+    axes[1].set_xlabel("Equivalent leakage SDR (dB)")
+    axes[1].set_ylabel("ΔMBSTOI vs. UNPROC (mean over separations)")
+    axes[1].set_title("(b) Networks on the leakage axis of Fig. 3", loc="left")
+    axes[1].legend(fontsize=7, loc="lower right")
+    fig.suptitle(f"Real causal separators inside the attention law (G = {FROZEN_GAIN_DB:g} dB, head on the target, "
+                 f"analytical σ, fp32)\n{_band_note()}", fontsize=10)
+    return fig
+
+
 # --------------------------------------------------------------------------- driver
 def _read(path: Path) -> pd.DataFrame | None:
     return pd.read_csv(path) if path.is_file() else None
 
 
-def build_paper_figures(run_dir: Path, destination: Path, *, sigma_run: Path | None = None,
-                        surface_run: Path | None = None, delay_run: Path | None = None,
-                        haspi_run: Path | None = None, gain_run: Path | None = None,
-                        hrir: str | None = "KEMAR:ears", separations: tuple[float, ...] = (10.0, 90.0, 180.0),
+# Layout of one run directory (``aar-benchmark run-all``): every figure reads its
+# tables from the same run; there is no cross-run input.
+SURFACE_DIR = "impairment_surface"
+GAIN_DIR = "gain_sweep"
+NETWORKS_DIR = "networks"
+
+
+def build_paper_figures(run_dir: Path, destination: Path, *, hrir: str | None = "KEMAR:ears",
+                        separations: tuple[float, ...] = (10.0, 90.0, 180.0),
                         fig2_delays_ms: tuple[float, ...] = (0.0, 5.0, 10.0),
                         formats: tuple[str, ...] = ("png", "pdf"),
                         frozen_gain_db: float = FROZEN_GAIN_DB,
-                        fig4_source: str = "surface", with_haspi_tau: bool = False,
                         uncertainty: str = UNCERTAINTY) -> list[Path]:
-    """Build the manuscript and supplementary figures from existing metric tables.
+    """Manuscript and supplementary figures from the metric tables of one run.
 
-    ``run_dir`` holds the campaign stages (envelope, separator SDR, control
-    path, HASPI); ``sigma_run``, ``surface_run`` and ``delay_run`` are
-    sigma-robustness engine runs (absolute width grid x tau, tau x leakage at
-    selected separations, tau at every separation); ``haspi_run`` holds the HASPI
-    estimate-delay stage when it was run separately (defaults to ``run_dir``);
-    ``gain_run`` is the gain-ceiling sweep (G x tau x leakage). ``fig4_source``:
-    "surface" (default) draws Fig. 4 from the tau = 0 column of ``surface_run``
-    and falls back to ``run_dir``'s separator-SDR stage when that is missing;
-    "separator_sdr" always uses the separator-SDR stage.
+    ``run_dir`` layout: ``metrics/`` (envelope, sigma grid, HASPI and control
+    stages), ``impairment_surface/metrics`` (tau x leakage at the analytical
+    sigma), ``gain_sweep/metrics`` (G x tau x leakage) and ``networks/`` (real
+    separators). Missing stages are skipped.
     """
-    if fig4_source not in {"surface", "separator_sdr"}:
-        raise ValueError(f"fig4_source must be 'surface' or 'separator_sdr', not {fig4_source!r}")
     if uncertainty not in {"sem", "sd"}:
         raise ValueError(f"uncertainty must be 'sem' or 'sd', not {uncertainty!r}")
     global FROZEN_GAIN_DB, UNCERTAINTY
@@ -750,20 +848,16 @@ def build_paper_figures(run_dir: Path, destination: Path, *, sigma_run: Path | N
     previous_band, UNCERTAINTY = UNCERTAINTY, uncertainty
     _BAND_N.clear()
     try:
-        return _build_paper_figures(run_dir, destination, sigma_run=sigma_run, surface_run=surface_run,
-                                    delay_run=delay_run, haspi_run=haspi_run, gain_run=gain_run, hrir=hrir,
-                                    separations=separations, fig2_delays_ms=fig2_delays_ms, formats=formats,
-                                    fig4_source=fig4_source, with_haspi_tau=with_haspi_tau)
+        return _build_paper_figures(run_dir, destination, hrir=hrir, separations=separations,
+                                    fig2_delays_ms=fig2_delays_ms, formats=formats)
     finally:
         FROZEN_GAIN_DB = previous_gain
         UNCERTAINTY = previous_band
 
 
-def _build_paper_figures(run_dir: Path, destination: Path, *, sigma_run: Path | None,
-                         surface_run: Path | None, delay_run: Path | None, haspi_run: Path | None,
-                         gain_run: Path | None, hrir: str | None, separations: tuple[float, ...],
-                         fig2_delays_ms: tuple[float, ...], formats: tuple[str, ...],
-                         fig4_source: str = "surface", with_haspi_tau: bool = False) -> list[Path]:
+def _build_paper_figures(run_dir: Path, destination: Path, *, hrir: str | None,
+                         separations: tuple[float, ...], fig2_delays_ms: tuple[float, ...],
+                         formats: tuple[str, ...]) -> list[Path]:
     _style()
     destination.mkdir(parents=True, exist_ok=True)
     supplementary = destination / "supplementary"
@@ -776,54 +870,35 @@ def _build_paper_figures(run_dir: Path, destination: Path, *, sigma_run: Path | 
         outputs += _save(fig_sigma_envelope(envelope, separations), destination / "fig01_sigma_envelope", formats)
     outputs += _save(fig_analytical_width_curves(), supplementary / "figS_analytical_width_curves", formats)
 
-    if sigma_run is not None:
-        pairs = _read(sigma_run / "metrics" / "sigma_robustness_pair_scores.csv")
-        if pairs is not None:
-            outputs += _save(fig_sigma_policy_delay(_primary(pairs, hrir), fig2_delays_ms),
-                             destination / "fig02_sigma_policy_delay", formats)
+    pairs = _read(metrics / "sigma_robustness_pair_scores.csv")
+    if pairs is not None:
+        pairs = _primary(pairs, hrir)
+        outputs += _save(fig_sigma_policy_delay(pairs, fig2_delays_ms),
+                         destination / "fig02_sigma_policy_delay", formats)
+        from .sigma_robustness import sigma_star_cross_validation
+        try:
+            lodo = sigma_star_cross_validation(pairs, FROZEN_GAIN_DB)
+        except ValueError:
+            lodo = None
+        if lodo is not None:
+            lodo.to_csv(supplementary / "tableS_sigma_star_lodo.csv", index=False)
+            outputs += [supplementary / "tableS_sigma_star_lodo.csv"]
+            outputs += _save(fig_sigma_star_lodo(lodo), supplementary / "figS_sigma_star_lodo", formats)
 
-    surface = None
-    if surface_run is not None:
-        surface = _read(surface_run / "metrics" / "sigma_robustness_pair_scores.csv")
-        if surface is not None:
-            surface = _primary(surface, hrir)
-
-    # Fig. 4: by default the tau = 0 column of the impairment surface (frozen G);
-    # fig4_source="separator_sdr", or a surface without an SDR grid, reads the
-    # separate separator-SDR stage of run_dir (e.g. pilot_001) as before.
-    sdr_pairs = _read(metrics / "separator_sdr_pair_scores.csv")
-    if fig4_source == "surface" and surface is not None and _surface_has_sdr_grid(surface):
-        outputs += _save(fig_separator_sdr_from_surface(surface, separations),
-                         destination / "fig03_separator_sdr", formats)
-    elif sdr_pairs is not None:
-        outputs += _save(fig_separator_sdr(_primary(sdr_pairs, hrir), separations),
-                         destination / "fig03_separator_sdr", formats)
-
-    if surface_run is not None and surface is not None:
-        selection = _read(surface_run / "metrics" / "sigma_star_selection.csv")
+    surface = _read(run_dir / SURFACE_DIR / "metrics" / "sigma_robustness_pair_scores.csv")
+    if surface is not None:
+        surface = _primary(surface, hrir)
+        if _surface_has_sdr_grid(surface):
+            outputs += _save(fig_separator_sdr_from_surface(surface, separations),
+                             destination / "fig03_separator_sdr", formats)
+        selection = _read(run_dir / SURFACE_DIR / "metrics" / "sigma_star_selection.csv")
         outputs += _save(fig_impairment_surface(surface, separations, selection),
                          destination / "fig04_impairment_surface", formats)
-    delay_source = delay_run or surface_run
-    if delay_source is not None:
-        delays = _read(delay_source / "metrics" / "sigma_robustness_pair_scores.csv")
-        if delays is not None:
-            outputs += _save(fig_estimate_delay(_primary(delays, hrir), separations),
-                             destination / "fig05_estimate_delay", formats)
+        outputs += _save(fig_estimate_delay(surface, separations), destination / "fig05_estimate_delay", formats)
 
-    if gain_run is not None:
-        gain = _read(gain_run / "metrics" / "sigma_robustness_pair_scores.csv")
-        # HASPI only where tau = 0 (DECISOES_2026-12-09, sec. 5): Fig. 8 is MBSTOI only;
-        # with_haspi_tau=True restores the HASPI row (and Fig. 7b) for older campaigns.
-        haspi_gain = (_read((haspi_run or run_dir) / "metrics" / "haspi_gain_sweep_pair_scores.csv")
-                      if with_haspi_tau else None)
-        if haspi_gain is not None:
-            haspi_gain = _primary(haspi_gain, hrir)
-        if gain is not None and "maximum_gain_db" in gain:
-            outputs += _save(fig_gain_ceiling(_primary(gain, hrir), haspi_gain),
-                             destination / "fig07_gain_ceiling", formats)
-        if haspi_gain is not None and "haspi_levelmatched_gain_over_unprocessed_mean" in haspi_gain:
-            outputs += _save(fig_haspi_gain_ceiling_levelmatched(haspi_gain),
-                             supplementary / "figS_haspi_gain_ceiling_levelmatched", formats)
+    gain = _read(run_dir / GAIN_DIR / "metrics" / "sigma_robustness_pair_scores.csv")
+    if gain is not None and "maximum_gain_db" in gain:
+        outputs += _save(fig_gain_ceiling(_primary(gain, hrir)), destination / "fig07_gain_ceiling", formats)
 
     haspi_separator = _read(metrics / "haspi_separator_pair_scores.csv")
     if haspi_separator is not None:
@@ -832,14 +907,10 @@ def _build_paper_figures(run_dir: Path, destination: Path, *, sigma_run: Path | 
             haspi_separator, "separator_sdr_db", SDR, _sdr_order(haspi_separator["separator_sdr_db"]),
             _sdr_label, f"Leakage tolerance, HASPI, τ = 0 ({HASPI_PROFILE_NOTE})"),
             destination / "fig06_haspi_separator_sdr", formats)
-    haspi_delay = (_read((haspi_run or run_dir) / "metrics" / "haspi_estimate_delay_pair_scores.csv")
-                   if with_haspi_tau else None)
-    if haspi_delay is not None:
-        haspi_delay = _primary(haspi_delay, hrir)
-        outputs += _save(fig_haspi_degree_of_freedom(
-            haspi_delay, "estimate_delay_ms", TAU, sorted(haspi_delay["estimate_delay_ms"].unique()),
-            lambda v: f"{v:g}", f"Source-estimate delay tolerance, HASPI, ideal separation ({HASPI_PROFILE_NOTE})"),
-            supplementary / "figS_haspi_estimate_delay", formats)
+
+    networks = _read(run_dir / NETWORKS_DIR / "network_scores.csv")
+    if networks is not None:
+        outputs += _save(fig_networks(networks, surface), destination / "fig08_networks", formats)
 
     haspi_control = _read(metrics / "haspi_control_pair_scores.csv")
     if haspi_control is not None:

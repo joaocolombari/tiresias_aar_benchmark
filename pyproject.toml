@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "tiresias-aar-benchmark"
 version = "0.1.0"
-description = "Reproducible EARS and MMHR-HRIR benchmark for source-reinforcement AAR"
+description = "Head-orientation driven source reinforcement for AAR: oracle and real-separator benchmark (JAES)"
 requires-python = ">=3.11,<3.14"
 dependencies = [
   "h5py>=3.10,<4",
@@ -19,8 +19,10 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-metrics = ["pystoi>=0.4,<1"]
 intelligibility = ["pyclarity>=0.9,<1", "numba>=0.60,<1"]
+# Real separators: PyTorch loads the pinned checkpoints and exports ONNX; ONNX
+# Runtime runs and quantizes the graphs (CPU).
+networks = ["torch>=2.4", "onnx>=1.16", "onnxscript>=0.1", "onnxruntime>=1.18"]
 dev = ["pytest>=8,<9"]
 
 [project.scripts]

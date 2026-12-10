@@ -115,36 +115,6 @@ def test_gain_sweep_stage_grid(tmp_path):
     assert np.allclose(ideal["haspi_loss_vs_ideal_mean"], 0.0)
 
 
-def test_haspi_figures_show_variants(tmp_path, monkeypatch):
-    from aar_benchmark import sigma_robustness as robustness
-    from aar_benchmark.haspi_requirements import _pair_average
-    from aar_benchmark.paper_figures import build_paper_figures
-    from test_system_requirements import _fake_mbstoi
-    config, pair, hrir = _config(tmp_path)
-    sweep = replace(config.gain_sweep, enabled=True, evaluation_duration_s=0.25, source_separations_deg=(30.0,),
-                    head_angle_step_deg=15.0, estimate_delays_ms=(0.0, 5.0),
-                    leakage_sdr_db=(float("inf"), 10.0), sigma_multipliers=(1.0,),
-                    maximum_gains_db=(6.0, 10.0), bootstrap_samples=200)
-    config = replace(config, gain_sweep=sweep, sigma_robustness=sweep,
-                     spatial_envelope=replace(config.spatial_envelope, hrir_configurations=(hrir,)))
-    monkeypatch.setattr(robustness, "robustness_pairs", lambda _config: [pair])
-    gain_run = tmp_path / "gain"
-    robustness.run_sigma_robustness(config, gain_run, metric=_fake_mbstoi)
-    run_dir = tmp_path / "haspi"
-    (run_dir / "metrics").mkdir(parents=True)
-    delay = evaluate_haspi_estimate_delay_pair(config, pair, hrir, _fake_haspi)
-    _pair_average(delay, ["estimate_delay_ms"]).to_csv(
-        run_dir / "metrics" / "haspi_estimate_delay_pair_scores.csv", index=False)
-    gains = evaluate_haspi_gain_sweep_pair(config, pair, hrir, _fake_haspi)
-    _pair_average(gains, ["maximum_gain_db", "direct_path", "estimate_delay_ms", "separator_sdr_db"]).to_csv(
-        run_dir / "metrics" / "haspi_gain_sweep_pair_scores.csv", index=False)
-    outputs = build_paper_figures(run_dir, tmp_path / "paper", gain_run=gain_run, hrir=hrir.label, with_haspi_tau=True,
-                                  separations=(30.0,), formats=("png",), frozen_gain_db=10.0)
-    names = {path.name for path in outputs}
-    assert {"figS_haspi_estimate_delay.png", "fig07_gain_ceiling.png",
-            "figS_haspi_gain_ceiling_levelmatched.png"} <= names
-
-
 def test_level_variants_without_a_skip_its_calls(tmp_path):
     """level_variants = (raw, B): no HASPI(k y) call, A columns NaN, raw/B unchanged."""
     config, _, _ = _config(tmp_path)

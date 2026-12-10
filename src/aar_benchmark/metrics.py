@@ -73,7 +73,7 @@ def haspi_score(
     except ModuleNotFoundError as error:
         raise RuntimeError(
             "HASPI dependencies are missing. On Windows run "
-            "scripts\\setup_windows.ps1; otherwise install pyclarity and numba."
+            "scripts/setup.sh; otherwise install pyclarity and numba."
         ) from error
     audiogram = Audiogram(
         levels=np.asarray(audiogram_levels_db_hl, dtype=float),

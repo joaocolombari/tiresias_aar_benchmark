@@ -1,20 +1,17 @@
 """Frozen speech manifest from Brian's separator scene manifest (ears-scenes-v2).
 
-João (09/12): the benchmark dyads are Brian's batch-1 validation scenes, so the
-networks are evaluated on exactly the scenes they were validated on:
-p096-p097, p098-p099, p100-p101 (target = speaker_A, the lexically smaller ID, as in
-Brian's protocol), regular style.
-
-Audio window (option B): each item keeps Brian's 6 s excerpt (start_frame_48k,
-frames_48k at the file's 48 kHz rate); the loader cuts it, resamples it to the
-benchmark rate and evaluates from its first sample (audio.segment_duration_s, 4 s),
-normalised to audio.source_rms_dbfs. Option A = drop the "window" fields (seeded
-offset over the whole file); option C = segment_duration_s 6.0 in the config.
+The benchmark dyads are Brian's validation scenes, so the networks are evaluated on
+exactly the scenes they were validated on (target = speaker_A, the lexically smaller
+ID, as in Brian's protocol), regular style. Each item keeps Brian's 6 s excerpt
+(start_frame_48k, frames_48k at the file's 48 kHz rate); the loader cuts it,
+resamples it to the benchmark rate and evaluates from its first sample
+(audio.segment_duration_s), normalised to audio.source_rms_dbfs.
 
     PYTHONPATH=src python scripts/build_brian_scene_manifest.py \\
-        --config configs/jaes_kemar_g20.yaml --scenes <brian>/scenes_v2.json \\
+        --config configs/jaes.yaml --scenes <brian>/scenes_v2.json \\
         --scene-ids v2-validation-p096-p097 v2-validation-p098-p099 v2-validation-p100-p101 \\
-        --output configs/manifests/jaes_kemar_g20_brian_batch1_speech.json
+                    v2-validation-p090-p091 v2-validation-p092-p093 v2-validation-p094-p095 \\
+        --output configs/manifests/jaes_kemar_g20_brian_val6_speech.json
 """
 from __future__ import annotations
 
