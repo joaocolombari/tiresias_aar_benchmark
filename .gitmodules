@@ -4,3 +4,6 @@
 [submodule "external/jaes-paper"]
 	path = external/jaes-paper
 	url = https://github.com/BrianLahr/JAES---Special-Issue---Audio-for-Extended-Reality-2026
+[submodule "external/jaes-aar"]
+	path = external/jaes-aar
+	url = https://github.com/joaocolombari/jaes-aar.git
