@@ -64,7 +64,8 @@ PRINT_RC = {
 
 
 def _panel_title(axis, index: int, text: str) -> None:
-    axis.set_title(f"({chr(97 + index)}) {text}", loc="left")
+    """Bold centred panel name, no (a)/(b) letters (João, 11/12, as in his JAES amplifier paper)."""
+    axis.set_title(text, fontweight="bold")
 
 
 def _audiogram_order(frame: pd.DataFrame) -> list[str]:
@@ -351,7 +352,7 @@ def fig_analytical_width_curves() -> plt.Figure:
 # --------------------------------------------------------------------------- Figs. 4 and 6
 def _degree_of_freedom_figure(lines: pd.DataFrame, grid: pd.DataFrame, x: str, x_label: str,
                               highlighted: list[float], x_order: list[float], x_tick, title: str,
-                              metric_name: str = "MBSTOI") -> plt.Figure:
+                              metric_name: str = "MBSTOI", condition: str = "ORACLE") -> plt.Figure:
     """One column, stacked: (a) Δ vs. UNPROC, (b) Δ vs. ORACLE0, both at the highlighted
     separations with ±1 SEM bands (João, 11/12: replaces the side-by-side heat map).
     ``grid`` and ``title`` are kept for call compatibility; the caption carries the title."""
@@ -368,7 +369,7 @@ def _degree_of_freedom_figure(lines: pd.DataFrame, grid: pd.DataFrame, x: str, x
             axis.axhline(0.0, **ZERO_LINE)
             axis.yaxis.set_major_locator(MaxNLocator(4))
             axis.set_ylabel(f"Δ{metric_name} vs. {reference}")
-            _panel_title(axis, index, "Benefit over UNPROC" if index == 0 else "Distance from ORACLE0")
+            _panel_title(axis, index, f"{condition} vs. {reference}")
         axes[0].legend(title="Separation", frameon=False, ncol=len(highlighted), loc="lower left",
                        columnspacing=0.8)
         axes[1].set_xticks(range(len(x_order)), [x_tick(v) if i % every == 0 or i == len(x_order) - 1 else ""
@@ -399,7 +400,7 @@ def fig_separator_sdr_from_surface(surface_pairs: pd.DataFrame, highlighted: Ite
     order = _sdr_order(dyads["separator_sdr_db"])
     return _degree_of_freedom_figure(dyads, dyads, "separator_sdr_db", SDR, chosen, order, _sdr_label,
                                      "Separator leakage tolerance (τ = 0, ∞ dB = ORACLE0, analytical σ, "
-                                     f"G = {FROZEN_GAIN_DB:g} dB)")
+                                     f"G = {FROZEN_GAIN_DB:g} dB)", condition="ORACLE$_\\mathrm{L}$")
 
 
 def _surface_has_sdr_grid(surface_pairs: pd.DataFrame) -> bool:
@@ -437,7 +438,7 @@ def fig_estimate_delay(surface_pairs: pd.DataFrame, highlighted: Iterable[float]
     return _degree_of_freedom_figure(frame, frame, "estimate_delay_ms", TAU, chosen, order,
                                      _tau_tick,
                                      "Source-estimate delay tolerance (ideal separation, τ = 0 = ORACLE0, "
-                                     f"analytical σ, G = {FROZEN_GAIN_DB:g} dB)")
+                                     f"analytical σ, G = {FROZEN_GAIN_DB:g} dB)", condition="ORACLE$_\\mathrm{D}$")
 
 
 # --------------------------------------------------------------------------- Fig. 5
@@ -760,8 +761,7 @@ def _gain_ceiling_column(dyads: pd.DataFrame, order: list[str], palette: dict, s
                           label="direct path removed" if level == "only" else f"G = {level} dB")
             axis.axhline(0.0, **ZERO_LINE)
             axis.yaxis.set_major_locator(MaxNLocator(4))
-            axis.text(0.98, 0.94, f"({chr(97 + index)}) leakage SDR {_sdr_label(sdr)} dB", transform=axis.transAxes,
-                      ha="right", va="top")
+            _panel_title(axis, index, f"Leakage SDR {_sdr_label(sdr)} dB")
         axes[-1].set_xticks(ticks, [_tau_tick(v) for v in ticks])
         axes[-1].set_xlabel(TAU)
         fig.supylabel("ΔMBSTOI vs. UNPROC", fontsize=PRINT_RC["axes.labelsize"])
