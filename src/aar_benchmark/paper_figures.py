@@ -48,6 +48,7 @@ def _style() -> None:
         "font.size": 9, "axes.titlesize": 10, "axes.labelsize": 9, "legend.fontsize": 8,
         "xtick.labelsize": 8, "ytick.labelsize": 8, "figure.dpi": FIGURE_DPI,
         "savefig.dpi": FIGURE_DPI, "savefig.bbox": "tight", "svg.fonttype": "none"})
+    plt.rcParams.update(PRINT_RC)  # every figure is drawn at its printed size
 
 
 # Manuscript figures are drawn at their printed size (JAES two-column template), so the
@@ -227,7 +228,7 @@ def fig_sigma_envelope(envelope: pd.DataFrame, separations: Iterable[float]) -> 
     sigma_values = sorted(envelope["sigma_deg"].unique())
     norm = Normalize(vmin=min(sigma_values), vmax=max(sigma_values))
     cmap = plt.get_cmap("viridis")
-    fig, axes = plt.subplots(1, len(chosen), figsize=(3.7 * len(chosen) + 0.9, 3.3), sharey=True,
+    fig, axes = plt.subplots(1, len(chosen), figsize=(TEXT_WIDTH_IN, 1.9), sharey=True,
                              constrained_layout=True)
     axes = np.atleast_1d(axes)
     # y range from the data (+-G for a gain ceiling G): +-10.5 dB clipped the G = 20 dB curves.
@@ -246,17 +247,17 @@ def fig_sigma_envelope(envelope: pd.DataFrame, separations: Iterable[float]) -> 
                                               "right" if inner else "left", -4 if inner else 4)):
             axis.axvline(azimuth, color=color, linewidth=1.0, linestyle="--")
             axis.annotate(name, xy=(azimuth, 1.0), xycoords=("data", "axes fraction"), xytext=(dx, -3),
-                          textcoords="offset points", ha=ha, va="top", color=color, fontsize=8)
+                          textcoords="offset points", ha=ha, va="top", color=color, fontsize=6.5)
         axis.axhline(0.0, **ZERO_LINE)
-        axis.set_title(f"({chr(97 + index)}) {separation:g} deg", loc="left")
+        _panel_title(axis, index, f"Separation {separation:g}°")
         axis.set_xlim(-90.0, 90.0)
-        axis.set_xticks([-90, -60, -30, 0, 30, 60, 90])
+        axis.set_xticks([-90, -45, 0, 45, 90])
+        axis.yaxis.set_major_locator(MaxNLocator(5))
         axis.set_ylim(-limit, limit)
         axis.set_xlabel("Head orientation (deg)")
     axes[0].set_ylabel("ΔTIR vs. UNPROC (dB)")
-    fig.colorbar(ScalarMappable(norm=norm, cmap=cmap), ax=axes.tolist(), shrink=0.85, pad=0.02,
+    fig.colorbar(ScalarMappable(norm=norm, cmap=cmap), ax=axes.tolist(), shrink=0.9, aspect=25, pad=0.01,
                  label="σ (deg)")
-    fig.suptitle("Attention-width operating envelope across head orientation", fontsize=11)
     return fig
 
 
@@ -325,7 +326,7 @@ def fig_analytical_width_curves() -> plt.Figure:
     ratios = np.linspace(0.05, 0.8, 500)
     separations = ("10–120", 140.0, 160.0, 180.0)
     palette = sns.color_palette("viridis", len(separations))
-    fig, axis = plt.subplots(figsize=(7.6, 4.2), constrained_layout=True)
+    fig, axis = plt.subplots(figsize=(COLUMN_WIDTH_IN, 2.3), constrained_layout=True)
     axis.plot(ratios, analytical_angular_mean_delta_tir_db(ratios), color=palette[0], linewidth=2.2,
               label="10–120 deg")
     for color, separation in zip(palette[1:], separations[1:]):
@@ -335,17 +336,13 @@ def fig_analytical_width_curves() -> plt.Figure:
         axis.scatter([optimum], [analytical_circular_angular_mean_delta_tir_db(optimum * separation, separation)],
                      color=color, s=36, zorder=5, edgecolor="white", linewidth=0.8)
     axis.axvline(ANALYTICAL_SIGMA_RATIO, **ZERO_LINE)
-    axis.annotate(f"σ/Δ = {ANALYTICAL_SIGMA_RATIO:.2f} (analytical optimum, Δ ≤ 120 deg)",
+    axis.annotate(f"σ/Δ = {ANALYTICAL_SIGMA_RATIO:.2f}",
                   xy=(ANALYTICAL_SIGMA_RATIO, 0.04), xycoords=("data", "axes fraction"),
-                  xytext=(6, 0), textcoords="offset points", fontsize=8, color="0.3", va="bottom")
+                  xytext=(4, 0), textcoords="offset points", fontsize=6.5, color="0.3", va="bottom")
     axis.set_xlabel("Normalized width σ/Δ")
     axis.set_ylabel("Angular-mean ΔTIR vs. UNPROC (dB)")
     axis.set_xlim(0.05, 0.8)
-    axis.legend(title=SEPARATION, fontsize=8, title_fontsize=8, frameon=False,
-                loc="upper left", bbox_to_anchor=(1.01, 1.0))
-    axis.set_title("(a) Closed-form angular-mean ΔTIR; dots: optimum per separation", loc="left",
-                   fontsize=9.5)
-    fig.suptitle("Analytical controller optimum (attention width)", fontsize=11)
+    axis.legend(title="Separation", frameon=False, loc="lower right")
     return fig
 
 
@@ -473,7 +470,7 @@ def fig_impairment_surface(surface_pairs: pd.DataFrame, highlighted: Iterable[fl
     top_norm = _signed_norm(means["delta_vs_unprocessed"].to_numpy())
     bottom_norm = _negative_norm(means["delta_vs_oracle0"].to_numpy())
     # No shared x axis: with sigma* every separation has its own tick labels.
-    fig, axes = plt.subplots(2, len(chosen), figsize=(3.7 * len(chosen) + 1.0, 6.8), squeeze=False,
+    fig, axes = plt.subplots(2, len(chosen), figsize=(TEXT_WIDTH_IN, 3.5), squeeze=False,
                              sharey=True, constrained_layout=True)
     for column, separation in enumerate(chosen):
         part = means.loc[separation]
@@ -484,15 +481,16 @@ def fig_impairment_surface(surface_pairs: pd.DataFrame, highlighted: Iterable[fl
             pivot.columns = [_sigma_star_tick(v, separation, sigma_star if star else None)
                              for v in pivot.columns]
             _heatmap(axes[row, column], pivot, cmap, norm)
+            axes[row, column].set_xticks(axes[row, column].get_xticks(),
+                                         [t if i % 2 == 0 else "" for i, t in enumerate(pivot.columns)])
             reference = "UNPROC" if row == 0 else "ORACLE0"
-            axes[row, column].set_title(f"({chr(97 + row * len(chosen) + column)}) {separation:g} deg, "
-                                        f"vs. {reference}", loc="left")
+            _panel_title(axes[row, column], 0, f"Separation {separation:g}°, vs. {reference}")
             axes[row, column].set_xlabel(TAU if row == 1 else "")
             axes[row, column].set_ylabel(SDR if column == 0 else "")
-    fig.colorbar(ScalarMappable(norm=top_norm, cmap="vlag"), ax=axes[0].tolist(), shrink=0.85,
-                 label="ΔMBSTOI vs. UNPROC")
-    fig.colorbar(ScalarMappable(norm=bottom_norm, cmap="rocket"), ax=axes[1].tolist(), shrink=0.85,
-                 label="ΔMBSTOI vs. ORACLE0")
+    fig.colorbar(ScalarMappable(norm=top_norm, cmap="vlag"), ax=axes[0].tolist(), shrink=0.9, aspect=15,
+                 pad=0.01, label="ΔMBSTOI vs. UNPROC")
+    fig.colorbar(ScalarMappable(norm=bottom_norm, cmap="rocket"), ax=axes[1].tolist(), shrink=0.9, aspect=15,
+                 pad=0.01, label="ΔMBSTOI vs. ORACLE0")
     if star:
         policy = "σ*(separation, τ) from the Fig. 2 grid; tick: τ (ms) and σ*"
         if sigma_star is not None and "selection_pair_ids" in sigma_star:
@@ -502,14 +500,13 @@ def fig_impairment_surface(surface_pairs: pd.DataFrame, highlighted: Iterable[fl
                        if selected & evaluated else "; σ* selected on validation, evaluated on test dyads")
     else:
         policy = "analytical σ"
-    fig.suptitle(f"Joint source-estimate delay and leakage ({policy}, G = {FROZEN_GAIN_DB:g} dB, "
-                 "mean over dyads)", fontsize=10)
+    fig._caption = f"{policy}, G = {FROZEN_GAIN_DB:g} dB, mean over dyads"  # caption material, not drawn
     return fig
 
 
 # --------------------------------------------------------------------------- Fig. 7 (HASPI)
 HASPI_VARIANTS = (
-    ("haspi_gain_over_unprocessed_mean", "raw: HASPI(y) − HASPI(u)"),
+    ("haspi_gain_over_unprocessed_mean", "Raw: HASPI(y) − HASPI(u)"),
     ("haspi_levelmatched_gain_over_unprocessed_mean", "A: HASPI(k·y) − HASPI(u)"),
     ("haspi_gain_over_amplified_unprocessed_mean", "B: HASPI(y) − HASPI(u/k)"),
 )
@@ -559,8 +556,8 @@ def fig_haspi_degree_of_freedom(pairs: pd.DataFrame, x: str, x_label: str, x_ord
     palette = dict(zip(profiles, sns.color_palette("colorblind", len(profiles))))
     positions = {value: index for index, value in enumerate(x_order)}
     count = len(variants)
-    fig, axes = plt.subplots(2, count, figsize=(4.6 * count + 0.6, 7.6), constrained_layout=True,
-                             sharex=True, squeeze=False)
+    fig, axes = plt.subplots(2, count, figsize=(TEXT_WIDTH_IN if count > 1 else COLUMN_WIDTH_IN, 3.6),
+                             constrained_layout=True, sharex=True, squeeze=False)
     for index, (column, label) in enumerate(variants):
         for row, (value, prefix, short) in enumerate(((column, "vs. UNPROC", label),
                                                       (oracle[column], "vs. ORACLE0", label.split(":")[0]))):
@@ -568,23 +565,22 @@ def fig_haspi_degree_of_freedom(pairs: pd.DataFrame, x: str, x_label: str, x_ord
             _line_with_band(axis, over_separation, x, value, "audiogram", profiles, palette, positions)
             axis.axhline(0.0, **ZERO_LINE)
             axis.set_xticks(range(len(x_order)), [x_tick(v) for v in x_order])
-            letter = chr(97 + row * count + index)
-            axis.set_title(f"({letter}) {short}" if row == 0 else f"({letter}) {short}: distance from ORACLE0",
-                           loc="left", fontsize=9.5)
+            axis.yaxis.set_major_locator(MaxNLocator(4))
+            _panel_title(axis, 0, f"{short}, vs. UNPROC" if row == 0 else f"{short}, vs. ORACLE0")
             if index > 0:
                 axis.sharey(axes[row, 0])
             if row == 1:
                 axis.set_xlabel(x_label)
     axes[0, 0].set_ylabel("ΔHASPI vs. UNPROC")
     axes[1, 0].set_ylabel("ΔHASPI vs. ORACLE0")
-    axes[0, 0].legend(title=HASPI_PROFILE_NOTE, fontsize=7.5, title_fontsize=7.5, ncol=2)
+    axes[0, 0].legend(title="Audiogram", frameon=False, ncol=3, loc="upper right", columnspacing=0.8)
     worst = float(np.nanmax(between.to_numpy()))
     level = ""
     if extra:
         gains = over_separation["output_level_gain_db"]
         level = f"\noutput level change −20log10 k: {gains.min():+.1f} to {gains.max():+.1f} dB"
-    fig.suptitle(f"{title} | G = {FROZEN_GAIN_DB:g} dB | mean over angular separations "
-                 f"(max SD across separations {worst:.3f}){level}\n{_band_note()}", fontsize=10)
+    fig._caption = (f"{title} | G = {FROZEN_GAIN_DB:g} dB | mean over angular separations "
+                    f"(max SD across separations {worst:.3f}){level}; {_band_note()}")
     return fig
 
 
@@ -603,7 +599,7 @@ def fig_control_delay(pairs: pd.DataFrame, value: pd.Series, metric_name: str,
         norm = _signed_norm(means.to_numpy())
     else:  # sequential map shared with the ORACLE0 heatmaps (Fig. 4b)
         norm = Normalize(vmin=min(float(means.min()), -1e-6), vmax=max(float(means.max()), 0.0))
-    fig, axes = plt.subplots(1, len(velocities), figsize=(3.6 * len(velocities) + 0.8, 4.2), sharey=True,
+    fig, axes = plt.subplots(1, len(velocities), figsize=(TEXT_WIDTH_IN, 2.1), sharey=True,
                              constrained_layout=True)
     axes = np.atleast_1d(axes)
     for index, (axis, velocity) in enumerate(zip(axes, velocities)):
@@ -611,12 +607,11 @@ def fig_control_delay(pairs: pd.DataFrame, value: pd.Series, metric_name: str,
         pivot.index = [f"{v:g}" for v in pivot.index]
         pivot.columns = [f"{v:g}" for v in pivot.columns]
         _heatmap(axis, pivot, cmap, norm, fmt=".4f" if cmap != "vlag" else ".3f")
-        axis.set_title(f"({chr(97 + index)}) {velocity:g} deg/s", loc="left")
+        _panel_title(axis, index, f"{velocity:g} deg/s")
         axis.set_xlabel("Control delay (ms)")
         axis.set_ylabel(SEPARATION if index == 0 else "")
-    fig.colorbar(ScalarMappable(norm=norm, cmap=cmap), ax=axes.tolist(), shrink=0.82,
-                 label=f"Δ{metric_name} vs. instantaneous control")
-    fig.suptitle(f"Head-tracking (control-path) delay tolerance{note}", fontsize=11)
+    fig.colorbar(ScalarMappable(norm=norm, cmap=cmap), ax=axes.tolist(), shrink=0.9, aspect=25, pad=0.01,
+                 label=f"Δ{metric_name} vs.\ninstantaneous control")
     return fig
 
 
@@ -655,22 +650,20 @@ def _haspi_gain_panels(axes, haspi_gain: pd.DataFrame, sdrs: list[float], delays
         if len(delays) > 1 and np.min(np.diff(delays)) < 0.06 * (max(delays) - min(delays)):
             axis.tick_params(axis="x", labelrotation=90)  # dense sample-defined τ grid
         axis.set_xlabel(TAU)
-        axis.set_title(f"({chr(97 + first_letter + index)}) HASPI, leakage SDR {_sdr_label(sdr)} dB",
-                       loc="left")
+        _panel_title(axis, index, f"HASPI, leakage SDR {_sdr_label(sdr)} dB")
     axes[0].set_ylabel("ΔHASPI")
-    axes[0].legend(fontsize=6.5, ncol=2, loc="lower left", title=HASPI_PROFILE_NOTE, title_fontsize=6.5)
+    axes[0].legend(ncol=2, loc="lower left", frameon=False)
 
 
 def fig_haspi_gain_ceiling_levelmatched(haspi_gain: pd.DataFrame) -> plt.Figure:
     """Supplementary to Fig. 8: level-matched variant A per profile at the frozen G."""
     sdrs = _sdr_order(haspi_gain["separator_sdr_db"])
     delays = sorted(haspi_gain["estimate_delay_ms"].unique())
-    fig, axes = plt.subplots(1, len(sdrs), figsize=(4.1 * len(sdrs) + 0.4, 4.0), sharey=True,
+    fig, axes = plt.subplots(1, len(sdrs), figsize=(TEXT_WIDTH_IN, 2.2), sharey=True,
                              constrained_layout=True, squeeze=False)
     _haspi_gain_panels(axes[0], haspi_gain, sdrs, delays,
                        [("haspi_levelmatched_gain_over_unprocessed_mean", "-", "A")], 0)
-    fig.suptitle(f"HASPI level-matched (A: HASPI(k·y) − HASPI(u)) against τ, G = {FROZEN_GAIN_DB:g} dB, "
-                 f"head toward the target\n{_band_note()}", fontsize=10)
+    _band_note()
     return fig
 
 
@@ -699,7 +692,7 @@ def fig_gain_ceiling(gain_pairs: pd.DataFrame, haspi_gain: pd.DataFrame | None =
     if haspi_gain is None:
         return _gain_ceiling_column(dyads, order, palette, sdrs, delays)
     rows = 2 if haspi_gain is not None else 1
-    fig, axes = plt.subplots(rows, len(sdrs), figsize=(4.1 * len(sdrs) + 0.4, 4.0 * rows), sharey="row",
+    fig, axes = plt.subplots(rows, len(sdrs), figsize=(TEXT_WIDTH_IN, 2.1 * rows), sharey="row",
                              constrained_layout=True, squeeze=False)
     for index, (axis, sdr) in enumerate(zip(axes[0], sdrs)):
         part = dyads.loc[np.isclose(dyads["separator_sdr_db"], sdr) |
@@ -720,7 +713,7 @@ def fig_gain_ceiling(gain_pairs: pd.DataFrame, haspi_gain: pd.DataFrame | None =
         if len(delays) > 1 and np.min(np.diff(delays)) < 0.06 * (max(delays) - min(delays)):
             axis.tick_params(axis="x", labelrotation=90)  # dense sample-defined τ grid
         axis.set_xlabel(TAU)
-        axis.set_title(f"({chr(97 + index)}) Leakage SDR {_sdr_label(sdr)} dB", loc="left")
+        _panel_title(axis, index, f"Leakage SDR {_sdr_label(sdr)} dB")
     axes[0][0].set_ylabel("ΔMBSTOI vs. UNPROC")
     axes[0][0].legend(fontsize=7.5, loc="lower left")
     if haspi_gain is not None:
@@ -733,8 +726,8 @@ def fig_gain_ceiling(gain_pairs: pd.DataFrame, haspi_gain: pd.DataFrame | None =
     haspi_note = (f"; HASPI row: G = {FROZEN_GAIN_DB:g} dB, head toward the target, mean over "
                   + ", ".join(f"{v:g}" for v in sorted(haspi_gain['source_separation_deg'].unique())) + " deg"
                   if haspi_gain is not None else "")
-    fig.suptitle(f"Gain ceiling G against the source-estimate delay budget (mean over separations{spread_note})"
-                 f"{haspi_note}\n{_band_note()}", fontsize=10)
+    fig._caption = (f"Gain ceiling G against the source-estimate delay budget (mean over separations{spread_note})"
+                    f"{haspi_note}; {_band_note()}")
     return fig
 
 
@@ -780,30 +773,30 @@ def fig_sigma_star_lodo(lodo: pd.DataFrame) -> plt.Figure:
                ("delta_at_held_out_best", "best grid σ of the held-out dyad (oracle bound)", ":", "0.55")]
     per_dyad = lodo.groupby(["held_out_dyad", "estimate_delay_ms"], as_index=False)[
         [c for c, *_ in columns] + ["lodo_minus_analytical"]].mean()
-    fig, axes = plt.subplots(1, 2, figsize=(11.5, 4.2), constrained_layout=True)
+    fig, axes = plt.subplots(2, 1, figsize=(COLUMN_WIDTH_IN, 3.6), sharex=True, constrained_layout=True)
     for column, label, style, color in columns:
         stats = per_dyad.groupby("estimate_delay_ms")[column].agg(["mean", "std", "count"])
         xs, mean = stats.index.to_numpy(float), stats["mean"].to_numpy(float)
         band = _band(stats["std"].to_numpy(float), stats["count"].to_numpy(float))
         axes[0].fill_between(xs, mean - band, mean + band, color=color, alpha=0.12, linewidth=0)
-        axes[0].plot(xs, mean, style, marker="o", markersize=3.5, color=color, label=label)
+        axes[0].plot(xs, mean, style, marker="o", color=color, label=label)
     stats = per_dyad.groupby("estimate_delay_ms")["lodo_minus_analytical"].agg(["mean", "std", "count"])
     xs, mean = stats.index.to_numpy(float), stats["mean"].to_numpy(float)
     band = _band(stats["std"].to_numpy(float), stats["count"].to_numpy(float))
     axes[1].fill_between(xs, mean - band, mean + band, color="#1b9e77", alpha=0.15, linewidth=0)
-    axes[1].plot(xs, mean, marker="o", markersize=3.5, color="#1b9e77")
+    axes[1].plot(xs, mean, marker="o", color="#1b9e77")
     axes[1].axhline(0.0, **ZERO_LINE)
-    for index, axis in enumerate(axes):
-        axis.set_xticks(xs, [_tau_tick(v) for v in xs])
-        axis.tick_params(axis="x", labelrotation=90)
-        axis.set_xlabel(TAU)
-    axes[0].set_ylabel("Held-out ΔMBSTOI vs. UNPROC")
-    axes[0].set_title("(a) Held-out dyad, mean over separations", loc="left")
-    axes[0].legend(fontsize=7, loc="lower left")
-    axes[1].set_ylabel("ΔMBSTOI: out-of-sample σ* − analytical σ")
-    axes[1].set_title("(b) Paired gain of the selected width", loc="left")
-    fig.suptitle(f"Leave-one-dyad-out check of the MBSTOI-best width (ideal separation, G = {FROZEN_GAIN_DB:g} dB)"
-                 f"\n{_band_note()}", fontsize=10)
+    shown = [v for v in xs if np.isclose(v, (0.0, 2.18, 4.35, 8.71, 17.41), atol=0.02).any()] or list(xs)
+    axes[1].set_xticks(shown, [_tau_tick(v) for v in shown])
+    axes[1].set_xlabel(TAU)
+    for axis in axes:
+        axis.yaxis.set_major_locator(MaxNLocator(4))
+    axes[0].set_ylabel("ΔMBSTOI vs. UNPROC")
+    _panel_title(axes[0], 0, "Held-out dyad")
+    axes[0].legend(loc="lower left", frameon=False)
+    axes[1].set_ylabel("ΔMBSTOI")
+    _panel_title(axes[1], 1, "Out-of-sample σ* − analytical σ")
+    _band_note()
     return fig
 
 
@@ -820,7 +813,7 @@ def fig_networks(scores: pd.DataFrame, surface: pd.DataFrame | None) -> plt.Figu
     frame["oracle0"] = frame["mbstoi_oracle0"] - frame["mbstoi_unprocessed"]
     networks = list(dict.fromkeys(frame["network"]))
     palette = dict(zip(networks, sns.color_palette("colorblind", len(networks))))
-    fig, axes = plt.subplots(1, 2, figsize=(12.5, 4.6), constrained_layout=True)
+    fig, axes = plt.subplots(2, 1, figsize=(COLUMN_WIDTH_IN, 4.6), constrained_layout=True)
     dyads = frame.groupby(["network", "source_separation_deg", "pair_id"], as_index=False)[
         ["delta_vs_unprocessed", "oracle0"]].mean()
     for net in networks:
@@ -829,14 +822,16 @@ def fig_networks(scores: pd.DataFrame, surface: pd.DataFrame | None) -> plt.Figu
         xs, mean = stats.index.to_numpy(float), stats["mean"].to_numpy(float)
         band = _band(stats["std"].to_numpy(float), stats["count"].to_numpy(float))
         axes[0].fill_between(xs, mean - band, mean + band, color=palette[net], alpha=0.10, linewidth=0)
-        axes[0].plot(xs, mean, marker="o", markersize=3, color=palette[net], label=net)
+        axes[0].plot(xs, mean, marker="o", color=palette[net], label=net)
     oracle = dyads.loc[dyads["network"] == networks[0]].groupby("source_separation_deg")["oracle0"].mean()
     axes[0].plot(oracle.index, oracle.values, "--", color="0.2", label="ORACLE0")
     axes[0].axhline(0.0, **ZERO_LINE)
     axes[0].set_xlabel(SEPARATION)
     axes[0].set_ylabel("ΔMBSTOI vs. UNPROC")
-    axes[0].set_title("(a) Networks across angular separations", loc="left")
-    axes[0].legend(fontsize=7, loc="lower right")
+    axes[0].set_xticks([v for v in (10, 60, 120, 180) if min(oracle.index) <= v <= max(oracle.index)])
+    axes[0].yaxis.set_major_locator(MaxNLocator(4))
+    _panel_title(axes[0], 0, "Networks vs. UNPROC")
+    fig.legend(*axes[0].get_legend_handles_labels(), loc="outside upper center", ncol=3, frameon=False)
     seps = sorted(frame["source_separation_deg"].unique())
     if surface is not None:
         curve = _surface_deltas(surface)
@@ -855,14 +850,13 @@ def fig_networks(scores: pd.DataFrame, surface: pd.DataFrame | None) -> plt.Figu
         part = per_net.loc[per_net["network"] == net]
         band = _band(np.array([part["delta"].std()]), np.array([len(part)]))[0]
         axes[1].errorbar(part["leak"].median(), part["delta"].mean(), yerr=band, fmt="o", color=palette[net],
-                         markersize=6, capsize=2, label=f"{net} (D = {int(part['delay'].iloc[0])})")
+                         markersize=4, capsize=1.5, label=f"D = {int(part['delay'].iloc[0])}")
     axes[1].axhline(0.0, **ZERO_LINE)
     axes[1].set_xlabel("Equivalent leakage SDR (dB)")
-    axes[1].set_ylabel("ΔMBSTOI vs. UNPROC (mean over separations)")
-    axes[1].set_title("(b) Networks on the leakage axis of Fig. 3", loc="left")
-    axes[1].legend(fontsize=7, loc="lower right")
-    fig.suptitle(f"Real causal separators inside the attention law (G = {FROZEN_GAIN_DB:g} dB, head on the target, "
-                 f"analytical σ, fp32)\n{_band_note()}", fontsize=10)
+    axes[1].set_ylabel("ΔMBSTOI vs. UNPROC")
+    axes[1].yaxis.set_major_locator(MaxNLocator(4))
+    _panel_title(axes[1], 1, "Networks on the ORACLE$_\\mathrm{L}$ leakage curve")
+    _band_note()
     return fig
 
 
