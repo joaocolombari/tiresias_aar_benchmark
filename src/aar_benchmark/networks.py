@@ -35,6 +35,7 @@ import logging
 import math
 import multiprocessing
 import os
+import platform
 import subprocess
 import sys
 import time
@@ -251,7 +252,7 @@ def time_networks(config: BenchmarkConfig, run_dir: Path, models: pd.DataFrame) 
                      "compute_per_hop_ms": 1000.0 * float(np.median(times)) * row.stride / probe.shape[-1],
                      "algorithmic_latency_ms": 1000.0 * row.delivery_samples / row.sample_rate_hz})
     frame = pd.DataFrame(rows)
-    frame["machine"] = f"{os.uname().machine} {os.uname().sysname}"
+    frame["machine"] = f"{platform.machine()} {platform.system()} {platform.processor()}".strip()
     atomic_csv(frame, run_dir / "networks" / "network_timing.csv")
     return frame
 
