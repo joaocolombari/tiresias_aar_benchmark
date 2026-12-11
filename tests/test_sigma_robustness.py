@@ -191,7 +191,7 @@ def test_paper_figures_from_engine_runs(tmp_path, monkeypatch):
     surface_pairs = pd.read_csv(run_dir / "metrics" / "sigma_robustness_pair_scores.csv")
     extra = surface_pairs.loc[np.isclose(surface_pairs.separator_sdr_db, 10.0)].assign(separator_sdr_db=12.5)
     figure = paper_figures.fig_separator_sdr_from_surface(pd.concat([surface_pairs, extra]), (30.0,))
-    labels = [tick.get_text() for tick in figure.axes[0].get_xticklabels()]
+    labels = [tick.get_text() for tick in figure.axes[1].get_xticklabels()]
     assert "12.5" not in labels and len(labels) == 2
 
 
