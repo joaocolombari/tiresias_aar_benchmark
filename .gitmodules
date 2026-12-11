@@ -1,0 +1,6 @@
+[submodule "external/jaes-special-issue-nov26"]
+	path = external/jaes-special-issue-nov26
+	url = https://github.com/BrianLahr/jaes-special-issue-nov26.git
+[submodule "external/jaes-paper"]
+	path = external/jaes-paper
+	url = https://github.com/BrianLahr/JAES---Special-Issue---Audio-for-Extended-Reality-2026

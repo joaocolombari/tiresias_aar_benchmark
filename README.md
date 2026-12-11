@@ -1,54 +1,89 @@
 # Tiresias AAR Benchmark
 
-Minimal research repository for characterizing the Tiresias head-orientation-driven
-monophonic attention model.
+Head-orientation driven source reinforcement for augmented auditory reality
+(JAES special issue on audio for extended reality). A Gaussian attention law
+turns the listener's head orientation into one gain per separated source; this
+repository measures, with MBSTOI and HASPI, how the attention width, the
+source-estimate delay, separation leakage, the gain ceiling, the head-tracking
+delay and real causal separators change predicted intelligibility.
 
-This repository is intentionally separate from the firmware and desktop demo
-applications. It keeps only the research path needed for:
+Scientific scope and open questions: [`docs/jaes/RESEARCH_PLAN.md`](docs/jaes/RESEARCH_PLAN.md).
+Literature review: [`docs/jaes/review/`](docs/jaes/review/).
 
-- BLE telemetry recording and CSV replay;
-- scalar monophonic Gaussian attention gains;
-- measured two-channel room transfer responses from the rotating rig;
-- orientation delay and source-leakage emulation;
-- objective metrics for orientation, telemetry, and audio experiments.
-
-The measured binaural responses are used only in the offline benchmark renderer.
-They replace the analytical ITD/ILD renderer in those experiments and are not
-described as standardized HRTFs.
-
-## Quick Start
+## Install
 
 ```bash
-python3 -m venv .venv
-source .venv/bin/activate
-python -m pip install -e ".[ble,metrics]"
-python -m unittest discover -s tests
+git clone --recurse-submodules <this repository>
+bash scripts/setup.sh --data
 ```
 
-BLE is optional. All experiment commands accept replay or offline data.
+`setup.sh` pins the model submodule `external/jaes-special-issue-nov26`
+(Brian Lahr's separator repository, which carries the trained weights), creates
+`.venv` with the `intelligibility` (pyclarity, numba) and `networks` (PyTorch,
+ONNX, ONNX Runtime) extras, downloads the EARS speakers p090–p101 and the
+MMHR-HRIR `KEMAR_s.sofa` when they are missing (`--data`), and runs
+`aar-benchmark doctor`, which checks the speech manifest checksums, the SOFA and
+the SHA-256 of the six network checkpoints.
 
-## CLI Examples
+## Run
+
+One configuration produces every result of the manuscript into one directory:
 
 ```bash
-python -m tiresias_benchmark telemetry-record --output experiments/exp01_orientation_characterization/raw/session.csv
-python -m tiresias_benchmark exp01-guided-acquire --config experiments/exp01_orientation_characterization/config.yaml --run all
-python -m tiresias_benchmark telemetry-replay --input experiments/exp01_orientation_characterization/raw/session.csv --delay-ms 80
-python -m tiresias_benchmark sweep-generate --config configs/acquisition.yaml --output experiments/exp02_brir_measurement/raw/sweep.wav
-python -m tiresias_benchmark experiment-run --experiment 1 --config experiments/exp01_orientation_characterization/config.yaml
-python -m tiresias_benchmark experiment-run --experiment 4 --config experiments/exp04_latency_sensitivity/config.yaml
+.venv/bin/aar-benchmark plan    --config configs/jaes.yaml          # stages and metric-call counts
+.venv/bin/aar-benchmark run-all --config configs/jaes.yaml --run-dir outputs/<id>
 ```
 
-## Repository Layout
+`run-all` is resumable: every stage writes content-addressed checkpoints, so the
+same command continues after an interruption and recomputes only what is
+missing. A run directory is bound to its configuration (SHA-256); a different
+configuration needs a new run directory. `--only <stage ...>` runs a subset of
+stages in the same directory; `--workers N` sets the worker processes.
 
-```text
-src/tiresias_benchmark/
-  telemetry/     BLE packet decoding, logging and replay
-  orientation/   Quaternion convention, yaw extraction and tare calibration
-  attention/     Monophonic Gaussian attention and simple baselines
-  acoustics/     Sweeps, deconvolution, BRIR loading and rendering
-  separation/    Leakage and source-estimate delay emulation
-  metrics/       Orientation, telemetry, audio and transition metrics
-  experiments/   Reproducible experiment entry points
+| Stage | Output | Figures/tables |
+|---|---|---|
+| `envelope` | `metrics/sigma_physical_envelope.csv` | Fig. 1 (analytical ΔTIR, no audio) |
+| `sigma_grid` | `metrics/sigma_robustness_*` | Fig. 2, supplementary leave-one-dyad-out check |
+| `surface` | `impairment_surface/` | Figs. 3–5 (τ × leakage at the analytical σ) |
+| `gain_sweep` | `gain_sweep/` | Fig. 7 (gain ceiling G) |
+| `haspi_separator` | `metrics/haspi_separator_*` | Fig. 6 (HASPI, NH/N3/S2, raw and B) |
+| `control_path` | `metrics/control_path_*`, `metrics/haspi_control_*` | supplementary head-tracking delay |
+| `networks` | `networks/` | Fig. 8, `networks/tables/*.{csv,tex}` |
+| `figures` | `paper_figures/` | every figure, from this run only |
+
+Rebuild figures or tables of a finished run without recomputing:
+`aar-benchmark paper-figures --run-dir outputs/<id> --config configs/jaes.yaml`,
+`aar-benchmark network-tables --run-dir outputs/<id>`.
+
+## Protocol
+
+- **Speech:** six speaker-disjoint EARS dyads (p090–p101, regular style, 4 s of
+  Brian's 6 s scene excerpts), frozen in
+  `configs/manifests/jaes_kemar_g20_brian_val6_speech.json` with file checksums.
+  These are all the validation speakers; every stage evaluates the same six
+  dyads and every interval is across dyads (±1 SEM in the figures).
+- **Spatial rendering:** KEMAR (MMHR-HRIR, `KEMAR_s.sofa`), target and
+  interferer at equal level, 44.1 kHz.
+- **Attention law:** g = 10^(G a / 20), a = exp(−Δθ² / 2σ²), G = 20 dB,
+  analytical width σ = 0.4 Δ (circular correction above 120°). Remix
+  y = x + (g_T − 1) ŝ_T + (g_I − 1) ŝ_I.
+- **Notation:** ΔMBSTOI and ΔHASPI are differences against UNPROC (y = x),
+  ORACLE0 (ideal estimates, τ = 0) or, for HASPI B, the unprocessed scene
+  amplified to the output level.
+- **Real separators:** the six diagnostic-013 causal MIMO TasNets (best
+  checkpoint within 60 epochs) are exported to ONNX (fp32, fp16, dynamic int8),
+  timed on one CPU thread and evaluated in the attention law with ŝ_I = D(x) − ŝ_T.
+  Their equivalent leakage places them on the leakage axis of the oracle figures.
+
+## Layout
+
 ```
-
-See `docs/` for provenance, data schemas, protocol, limitations and migration notes.
+configs/jaes.yaml                 the study (single source of truth)
+configs/manifests/                frozen speech manifest
+src/aar_benchmark/                stages (runner.py orchestrates them)
+external/jaes-special-issue-nov26 model code and weights (submodule, pinned)
+external/jaes-paper               manuscript (submodule)
+scripts/setup.sh                  installation
+scripts/build_brian_scene_manifest.py  rebuilds the speech manifest from Brian's scenes
+tests/                            pytest (fast; synthetic signals)
+```

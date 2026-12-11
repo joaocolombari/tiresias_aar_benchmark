@@ -9,11 +9,13 @@ venv/
 dist/
 build/
 *.egg-info/
-brian_exp_2/
 
-# Experimental data and generated artifacts
-!experiments/**/.gitkeep
-!experiments/**/README.md
+# Research data and generated artifacts
+datasets/
+data/
+results/
+outputs/
+checkpoints/
 *.wav
 *.flac
 *.mp3
@@ -21,9 +23,9 @@ brian_exp_2/
 *.npy
 *.png
 *.pdf
-
-# Versioned JAES handoff documents shared with collaborators
-!docs/jaes/*.pdf
+*.pt
+*.pth
+*.ckpt
 
 # Local secrets/config overrides
 .env
@@ -31,3 +33,4 @@ brian_exp_2/
 *.key
 credentials*
 secrets*
+docs/jaes/review/complementary_search/*.pdf

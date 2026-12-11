@@ -1,0 +1,41 @@
+{
+  "checkpoint_sha256": "23f1e6f680fd61877dbc4771796e32fd78dbb6a8c32cc2ee923ef18bcaf9af4f",
+  "opset": 17,
+  "common": {
+    "network": "SMALL-RAW-JIT4",
+    "checkpoint_sha256": "23f1e6f680fd61877dbc4771796e32fd78dbb6a8c32cc2ee923ef18bcaf9af4f",
+    "variant": "small-raw",
+    "win": 64,
+    "stride": 32,
+    "delivery_samples": 96,
+    "epoch": 60,
+    "target_jitter_deg": 4.0,
+    "parameters": 531813,
+    "receptive_field_s": 1.4839002267573695,
+    "sample_rate_hz": 44100,
+    "gflop_per_s": 1.4189616
+  },
+  "graphs": {
+    "fp32": {
+      "onnx_path": "networks\\onnx\\SMALL-RAW-JIT4\\fp32.onnx",
+      "sha256": "8b408b820932b5322ce08f98dc6d7072982dc704104f2e0da75f25ba15114668",
+      "size_bytes": 2185362,
+      "max_abs_error_vs_torch": 9.313225746154785e-08,
+      "snr_vs_torch_db": 130.41420061736682
+    },
+    "fp16": {
+      "onnx_path": "networks\\onnx\\SMALL-RAW-JIT4\\fp16.onnx",
+      "sha256": "b45b3ed59193c1548a345d571d0b7f7bc874436d596f2724c12eb3b08f4fea1b",
+      "size_bytes": 1173027,
+      "max_abs_error_vs_torch": 0.0001856032758951187,
+      "snr_vs_torch_db": 63.02963307267814
+    },
+    "int8": {
+      "onnx_path": "networks\\onnx\\SMALL-RAW-JIT4\\int8.onnx",
+      "sha256": "144caf6c8a3d94772f80589e5f81a337cab0dadeeb0f76a92eb1d7e6ea536096",
+      "size_bytes": 839299,
+      "max_abs_error_vs_torch": 0.008816413581371307,
+      "snr_vs_torch_db": 29.6197818949626
+    }
+  }
+}

@@ -1,0 +1,39 @@
+2026-12-10 21:09:29,697 INFO stage haspi_separator: start
+2026-12-10 21:09:29,755 INFO HASPI requirements: 0 cached, 6 pending, workers=28, 6156 ear-level calls
+2026-12-10 21:40:46,164 INFO HASPI completed separator__dyad_02__KEMAR_ears__8dca577e8e96be8c
+2026-12-10 21:40:57,744 INFO HASPI completed separator__dyad_05__KEMAR_ears__8ba40a9864334ae7
+2026-12-10 21:41:02,643 INFO HASPI completed separator__dyad_04__KEMAR_ears__3c2284db83273001
+2026-12-10 21:41:16,342 INFO HASPI completed separator__dyad_06__KEMAR_ears__5089a0b524eb9f02
+2026-12-10 21:41:17,569 INFO HASPI completed separator__dyad_03__KEMAR_ears__93ec4a34bd6a0fb0
+2026-12-10 21:41:27,595 INFO HASPI completed separator__dyad_01__KEMAR_ears__c4d8d0fbcba3708c
+2026-12-10 21:41:29,090 INFO stage haspi_separator: done in 32.0 min
+2026-12-10 21:41:29,090 INFO stage control_path: start
+2026-12-10 21:41:29,100 INFO system requirements coarse: 6 dyads, 6 style conditions across 1 styles, 12 separations, 1 HATS configurations
+2026-12-10 21:41:29,129 INFO system requirements: 0/12 tasks cached, 12 pending, workers=28, 4278 MBSTOI calls pending
+2026-12-10 21:42:13,078 INFO system requirements [1/12] completed leakage_coarse__dyad_02__KEMAR_ears__ff5776d8919ac497
+2026-12-10 21:42:16,590 INFO system requirements [2/12] completed leakage_coarse__dyad_01__KEMAR_ears__201af106801acb3f
+2026-12-10 21:42:33,245 INFO system requirements [3/12] completed leakage_coarse__dyad_05__KEMAR_ears__722d6d7824aa23cd
+2026-12-10 21:42:34,084 INFO system requirements [4/12] completed leakage_coarse__dyad_03__KEMAR_ears__7f9c7425baa0817d
+2026-12-10 21:42:35,679 INFO system requirements [5/12] completed leakage_coarse__dyad_06__KEMAR_ears__b9131c1b5eec4fb1
+2026-12-10 21:42:37,678 INFO system requirements [6/12] completed leakage_coarse__dyad_04__KEMAR_ears__e183e0e020da89cd
+2026-12-10 21:45:49,780 INFO system requirements [7/12] completed control__dyad_02__KEMAR_ears__3ac56ac77fe43668
+2026-12-10 21:45:56,083 INFO system requirements [8/12] completed control__dyad_01__KEMAR_ears__052b773e0ceb8342
+2026-12-10 21:46:21,674 INFO system requirements [9/12] completed control__dyad_05__KEMAR_ears__a8f9aca6fb22f87d
+2026-12-10 21:46:22,300 INFO system requirements [10/12] completed control__dyad_03__KEMAR_ears__e8e1deb7325deb54
+2026-12-10 21:46:24,310 INFO system requirements [11/12] completed control__dyad_06__KEMAR_ears__d9c63f9f2eb30730
+2026-12-10 21:46:26,990 INFO system requirements [12/12] completed control__dyad_04__KEMAR_ears__2f57ca278f3eb58d
+2026-12-10 21:46:28,000 INFO HASPI requirements: 0 cached, 6 pending, workers=28, 6804 ear-level calls
+2026-12-10 22:22:35,383 INFO HASPI completed control__dyad_02__KEMAR_ears__43f4d2310a6c794d
+2026-12-10 22:22:37,841 INFO HASPI completed control__dyad_05__KEMAR_ears__fdec2c8bfe0c6d5d
+2026-12-10 22:22:44,899 INFO HASPI completed control__dyad_01__KEMAR_ears__2c5821c9773848bb
+2026-12-10 22:22:48,762 INFO HASPI completed control__dyad_03__KEMAR_ears__a0c83883749918f4
+2026-12-10 22:22:50,798 INFO HASPI completed control__dyad_04__KEMAR_ears__fa494d426eed7d3c
+2026-12-10 22:22:52,737 INFO HASPI completed control__dyad_06__KEMAR_ears__968b912d960a7795
+2026-12-10 22:22:54,331 INFO stage control_path: done in 41.4 min
+2026-12-10 22:22:54,331 INFO stage networks: start
+2026-12-10 22:23:05,884 INFO exported NET-RAW (fp32, fp16, int8)
+2026-12-10 22:23:08,456 INFO exported SMALL-RAW (fp32, fp16, int8)
+2026-12-10 22:23:11,841 INFO exported SMALL-RAW-JIT4 (fp32, fp16, int8)
+2026-12-10 22:23:16,948 INFO exported SMALL-RAW-L16 (fp32, fp16, int8)
+2026-12-10 22:23:22,163 INFO exported SMALL-REF-L16 (fp32, fp16, int8)
+2026-12-10 22:23:27,435 INFO exported SMALL-REF-JIT4-L16 (fp32, fp16, int8)

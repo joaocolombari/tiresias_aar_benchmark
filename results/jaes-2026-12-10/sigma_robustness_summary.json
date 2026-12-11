@@ -1,0 +1,90 @@
+{
+  "scope": "model-based (MBSTOI) robustness of the analytical sigma policy; not a listening test",
+  "signal_model": "direct + (g_T - 1) xhat_T + (g_I - 1) xhat_I; xhat = delayed source + kappa * other; g = 10^(G a / 20)",
+  "mbstoi_reference": "clean target on the direct-path clock",
+  "independent_dyads": 6,
+  "style_conditions": 6,
+  "settings": {
+    "enabled": true,
+    "speech_styles": [
+      "regular"
+    ],
+    "pairs_per_style": 6,
+    "pair_selection_mode": "reuse_sigma_validation",
+    "evaluation_duration_s": 4.0,
+    "source_separations_deg": [
+      10.0,
+      20.0,
+      40.0,
+      60.0,
+      80.0,
+      100.0,
+      120.0,
+      140.0,
+      160.0,
+      180.0
+    ],
+    "head_angle_step_deg": 20.0,
+    "head_angle_mode": "integrate",
+    "interferer_sides": [
+      -1,
+      1
+    ],
+    "estimate_delays_ms": [
+      0.0,
+      1.4512471655328798,
+      2.17687074829932,
+      4.35374149659864,
+      5.804988662131519,
+      8.70748299319728,
+      11.609977324263038,
+      17.41496598639456
+    ],
+    "leakage_sdr_db": [
+      Infinity
+    ],
+    "sigma_multipliers": [
+      1.0
+    ],
+    "sigma_values_deg": [
+      2.0,
+      6.0,
+      10.0,
+      14.0,
+      18.0,
+      22.0,
+      26.0,
+      30.0,
+      34.0,
+      38.0,
+      42.0,
+      46.0,
+      50.0,
+      54.0,
+      58.0,
+      62.0,
+      66.0,
+      70.0,
+      74.0,
+      78.0,
+      82.0,
+      86.0,
+      90.0
+    ],
+    "maximum_gains_db": [],
+    "include_reinforcement_only": false,
+    "sigma_star_deg": [],
+    "practical_margin": 0.01,
+    "bootstrap_samples": 5000,
+    "bootstrap_seed": 20261206,
+    "workers": 28
+  },
+  "mbstoi_calls_per_task": 21809,
+  "outputs": [
+    "metrics\\sigma_robustness_trials.csv",
+    "metrics\\sigma_robustness_pair_scores.csv",
+    "metrics\\sigma_robustness_ranking.csv",
+    "metrics\\sigma_robustness_surface.csv",
+    "sigma_robustness_results.md"
+  ]
+}
