@@ -53,6 +53,14 @@ def write_network_tables(run_dir: Path) -> list[Path]:
     timing = pd.read_csv(base / "network_timing.csv")
     haspi_path = base / "network_haspi.csv"
     haspi = pd.read_csv(haspi_path) if haspi_path.stat().st_size > 1 else pd.DataFrame()
+    # Older/result CSVs store the component HASPI scores rather than this
+    # convenience delta.  Reconstruct it so table generation remains
+    # resumable and never requires repeating the expensive network run.
+    if (not haspi.empty and "ideal_haspi_gain_over_unprocessed_mean" not in haspi
+            and {"ideal_haspi_mean", "unprocessed_haspi_mean"} <= set(haspi)):
+        haspi = haspi.assign(
+            ideal_haspi_gain_over_unprocessed_mean=(
+                haspi["ideal_haspi_mean"] - haspi["unprocessed_haspi_mean"]))
     tables = base / "tables"
     tables.mkdir(parents=True, exist_ok=True)
     scores = scores.assign(

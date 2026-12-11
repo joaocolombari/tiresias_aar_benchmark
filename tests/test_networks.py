@@ -101,6 +101,21 @@ def test_network_tables_use_delta_notation(tmp_path):
     assert all(path.is_file() for path in paths)
 
 
+def test_network_tables_reconstruct_oracle_haspi_delta(tmp_path):
+    from aar_benchmark.network_tables import write_network_tables
+    run = _network_run(tmp_path)
+    path = run / "networks" / "network_haspi.csv"
+    haspi = pd.read_csv(path).drop(columns="ideal_haspi_gain_over_unprocessed_mean")
+    haspi = haspi.assign(ideal_haspi_mean=0.8, unprocessed_haspi_mean=0.5)
+    haspi.to_csv(path, index=False)
+
+    write_network_tables(run)
+
+    main = pd.read_csv(run / "networks" / "tables" / "network_results.csv")
+    oracle = main.loc[main.Network == "ORACLE0"]
+    assert oracle["ΔHASPI NH raw"].item().startswith("+0.300 ±")
+
+
 def test_run_directory_is_bound_to_its_configuration(tmp_path):
     from aar_benchmark.runner import _bind
     _bind(tmp_path, {"config": "a.yaml", "config_sha256": "aaa"})
