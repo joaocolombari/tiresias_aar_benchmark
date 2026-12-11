@@ -77,7 +77,7 @@ def _network_run(tmp_path: Path) -> Path:
     pd.DataFrame(timing).to_csv(base / "network_timing.csv", index=False)
     haspi = [{"pair_id": f"dyad_0{d}", "network": n, "audiogram": a, "source_separation_deg": 60.0,
               "interferer_side": 1, "haspi_gain_over_unprocessed_mean": 0.2,
-              "haspi_gain_over_amplified_unprocessed_mean": 0.1, "ideal_haspi_gain_over_unprocessed_mean": 0.3,
+              "haspi_gain_over_amplified_unprocessed_mean": 0.1, "ideal_haspi_mean": 0.8, "unprocessed_haspi_mean": 0.5,
               "ideal_haspi_gain_over_amplified_unprocessed_mean": 0.15}
              for d in range(3) for n in ("NET-A", "NET-B") for a in ("NH", "N3", "S2")]
     pd.DataFrame(haspi).to_csv(base / "network_haspi.csv", index=False)

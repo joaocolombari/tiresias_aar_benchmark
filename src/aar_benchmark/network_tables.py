@@ -53,6 +53,9 @@ def write_network_tables(run_dir: Path) -> list[Path]:
     timing = pd.read_csv(base / "network_timing.csv")
     haspi_path = base / "network_haspi.csv"
     haspi = pd.read_csv(haspi_path) if haspi_path.stat().st_size > 1 else pd.DataFrame()
+    if not haspi.empty and "ideal_haspi_gain_over_unprocessed_mean" not in haspi:
+        # the HASPI rows carry the ideal score, not its raw gain: HASPI(y_0) - HASPI(u)
+        haspi["ideal_haspi_gain_over_unprocessed_mean"] = haspi["ideal_haspi_mean"] - haspi["unprocessed_haspi_mean"]
     tables = base / "tables"
     tables.mkdir(parents=True, exist_ok=True)
     scores = scores.assign(
