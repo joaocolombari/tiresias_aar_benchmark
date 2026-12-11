@@ -1,0 +1,43 @@
+{
+  "config": "D:\\brian\\Python\\jaes\\tiresias-run\\configs\\jaes.yaml",
+  "config_sha256": "4884f9ea498a72954b6ce8ef61279e1801fd90b2491bac9c13818646a320e537",
+  "repository_commit": "383ae15dae4e1fe446c4c05a3314ee36a1fef389",
+  "repository_dirty": false,
+  "speech_manifest": "D:\\brian\\Python\\jaes\\tiresias-run\\configs\\manifests\\jaes_kemar_g20_brian_val6_speech.json",
+  "speech_manifest_sha256": "715ea406033e1215650855f05c33c6d93678e2b69dd0b2c6a57ca7ed58082f7e",
+  "hrir_sha256": {
+    "KEMAR:ears": "aa9cf9439e3450446ca18126e197b6d1fe8950cb504d1ed6a3e29be3c944a6cd"
+  },
+  "model_repository": "D:\\brian\\Python\\jaes\\tiresias-run\\external\\jaes-special-issue-nov26",
+  "model_repository_commit": "8a3dfd5100fc63ad6eccf3284a28e024648d8074",
+  "model_checkpoints": {
+    "NET-RAW": "72a5b9e4c317f244ed3ab67f6936c9c3ab1dde1ac3d6cdcf47190867164ad85f",
+    "SMALL-RAW": "e98980a2fb595a721215b226c6534f84f9cb962ed06400004039d528434a436f",
+    "SMALL-RAW-JIT4": "23f1e6f680fd61877dbc4771796e32fd78dbb6a8c32cc2ee923ef18bcaf9af4f",
+    "SMALL-RAW-L16": "78c1eca1b4d96f45bad495e3945e7c7a0f9b86a431cb209de9361a47a06b9c11",
+    "SMALL-REF-L16": "f04ad1d7989356a8cce44927e82d855b1da69739369edbffa2f98a6f0b1cf743",
+    "SMALL-REF-JIT4-L16": "35f7112b90d5eac8a378bc93ae2dd368d3703cc01e0cbab054e02c1af733084f"
+  },
+  "created": "2026-12-10T21:09:29",
+  "last_resumed": {
+    "config": "D:\\brian\\Python\\jaes\\tiresias-run\\configs\\jaes.yaml",
+    "config_sha256": "4884f9ea498a72954b6ce8ef61279e1801fd90b2491bac9c13818646a320e537",
+    "repository_commit": "383ae15dae4e1fe446c4c05a3314ee36a1fef389",
+    "repository_dirty": false,
+    "speech_manifest": "D:\\brian\\Python\\jaes\\tiresias-run\\configs\\manifests\\jaes_kemar_g20_brian_val6_speech.json",
+    "speech_manifest_sha256": "715ea406033e1215650855f05c33c6d93678e2b69dd0b2c6a57ca7ed58082f7e",
+    "hrir_sha256": {
+      "KEMAR:ears": "aa9cf9439e3450446ca18126e197b6d1fe8950cb504d1ed6a3e29be3c944a6cd"
+    },
+    "model_repository": "D:\\brian\\Python\\jaes\\tiresias-run\\external\\jaes-special-issue-nov26",
+    "model_repository_commit": "8a3dfd5100fc63ad6eccf3284a28e024648d8074",
+    "model_checkpoints": {
+      "NET-RAW": "72a5b9e4c317f244ed3ab67f6936c9c3ab1dde1ac3d6cdcf47190867164ad85f",
+      "SMALL-RAW": "e98980a2fb595a721215b226c6534f84f9cb962ed06400004039d528434a436f",
+      "SMALL-RAW-JIT4": "23f1e6f680fd61877dbc4771796e32fd78dbb6a8c32cc2ee923ef18bcaf9af4f",
+      "SMALL-RAW-L16": "78c1eca1b4d96f45bad495e3945e7c7a0f9b86a431cb209de9361a47a06b9c11",
+      "SMALL-REF-L16": "f04ad1d7989356a8cce44927e82d855b1da69739369edbffa2f98a6f0b1cf743",
+      "SMALL-REF-JIT4-L16": "35f7112b90d5eac8a378bc93ae2dd368d3703cc01e0cbab054e02c1af733084f"
+    }
+  }
+}

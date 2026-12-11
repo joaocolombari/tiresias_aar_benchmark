@@ -1,0 +1,37 @@
+{
+  "metric": "HASPI v2",
+  "processing_rule": "none",
+  "excluded_processing": [
+    "CAMFIT",
+    "NAL-R",
+    "WDRC",
+    "openMHA"
+  ],
+  "reference": "clean rendered target per ear",
+  "profiles": [
+    "NH",
+    "N3",
+    "S2"
+  ],
+  "presentation_level_db_spl": 65.0,
+  "level_mapping": "pooled clean-target binaural RMS maps to presentation level; one level1 is reused across all conditions in the scene",
+  "level_control": {
+    "version": 1,
+    "k": "rms_pooled(unprocessed) / rms_pooled(output), one scalar for both ears",
+    "output_level_gain_db": "-20 log10(k)",
+    "raw": "HASPI(target, y)",
+    "A": "HASPI(target, k y), same level1 (output_levelmatched_haspi_*)",
+    "B": "HASPI(target, u / k), same level1 (unprocessed_amplified_haspi_*)",
+    "ideal": "same variants for ORACLE0 (ideal_levelmatched_haspi_*, ideal_unprocessed_amplified_haspi_*)"
+  },
+  "aggregation": [
+    "left",
+    "right",
+    "mean",
+    "better",
+    "worse"
+  ],
+  "audiogram_source": "D:\\brian\\Python\\jaes\\tiresias-run\\src\\aar_benchmark\\resources\\bisgaard_2010_audiograms.csv",
+  "audiogram_reference": "Bisgaard et al. 2010, DOI 10.1177/1084713810379609",
+  "audiogram_provenance": "https://github.com/joaocolombari/tiresias-eval"
+}

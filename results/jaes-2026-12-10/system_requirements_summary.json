@@ -1,0 +1,21 @@
+{
+  "scope": "local repeated-measures pilot",
+  "stage": "coarse",
+  "independent_speaker_dyads": 6,
+  "style_condition_count": 6,
+  "unique_speakers": 12,
+  "unique_speaker_dyads": 6,
+  "speech_styles": [
+    "regular"
+  ],
+  "pair_selection_mode": "reuse_sigma_validation",
+  "validation_speakers_excluded": 0,
+  "separator_sdr_candidate_mode": "coarse_to_fine",
+  "separator_sdr_refinement": null,
+  "sigma_policy": "exact circular analytical optimum; sigma approximately 0.4 * separation through 120 degrees",
+  "control_reference": "same clean binaural target; ideal instantaneous control",
+  "leakage_reference": "same clean binaural target; ideal zero-leakage separator",
+  "control_audio_delay_ms": 0,
+  "leakage_control_delay_ms": 0,
+  "leakage_source_estimate_delay_ms": 0
+}

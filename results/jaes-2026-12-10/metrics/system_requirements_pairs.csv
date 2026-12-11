@@ -1,0 +1,7 @@
+pair_id,speech_style,target_speaker_id,target_path,interferer_speaker_id,interferer_path,speaker_dyad_id,split
+dyad_01,regular,p096,D:\datasets\EARS\p096\sentences_16_regular.wav,p097,D:\datasets\EARS\p097\sentences_02_regular.wav,p096__p097,validation
+dyad_02,regular,p098,D:\datasets\EARS\p098\sentences_22_regular.wav,p099,D:\datasets\EARS\p099\rainbow_01_regular.wav,p098__p099,validation
+dyad_03,regular,p100,D:\datasets\EARS\p100\rainbow_06_regular.wav,p101,D:\datasets\EARS\p101\sentences_20_regular.wav,p100__p101,validation
+dyad_04,regular,p090,D:\datasets\EARS\p090\rainbow_03_regular.wav,p091,D:\datasets\EARS\p091\rainbow_07_regular.wav,p090__p091,validation
+dyad_05,regular,p092,D:\datasets\EARS\p092\sentences_22_regular.wav,p093,D:\datasets\EARS\p093\sentences_02_regular.wav,p092__p093,validation
+dyad_06,regular,p094,D:\datasets\EARS\p094\rainbow_01_regular.wav,p095,D:\datasets\EARS\p095\rainbow_02_regular.wav,p094__p095,validation
