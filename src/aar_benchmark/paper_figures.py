@@ -812,7 +812,12 @@ def fig_networks(scores: pd.DataFrame, surface: pd.DataFrame | None) -> plt.Figu
     frame["delta_vs_unprocessed"] = frame["mbstoi_network"] - frame["mbstoi_unprocessed"]
     frame["oracle0"] = frame["mbstoi_oracle0"] - frame["mbstoi_unprocessed"]
     networks = list(dict.fromkeys(frame["network"]))
-    palette = dict(zip(networks, sns.color_palette("colorblind", len(networks))))
+    palette = dict(zip(networks, sns.color_palette("viridis", len(networks))))  # same family as Figs. 3-7
+    # Total equivalent SDR: the scaled target against everything else in the estimate, i.e.
+    # the coherent interferer copy (b x_I) plus the residual r (artefacts, non-linear and
+    # time-varying leakage) of the per-ear fit s_hat = a x_T + b x_I + r. For the oracle
+    # estimates r = 0 and this is the leakage SDR of Fig. 3.
+    frame["total_sdr_db"] = -10 * np.log10(10 ** (-frame["leak_eq_db"] / 10) + 10 ** (-frame["sar_db"] / 10))
     fig, axes = plt.subplots(2, 1, figsize=(COLUMN_WIDTH_IN, 4.6), constrained_layout=True)
     dyads = frame.groupby(["network", "source_separation_deg", "pair_id"], as_index=False)[
         ["delta_vs_unprocessed", "oracle0"]].mean()
@@ -844,7 +849,7 @@ def fig_networks(scores: pd.DataFrame, surface: pd.DataFrame | None) -> plt.Figu
     if surface is not None:  # the same separations on both sides of the comparison
         frame = frame.loc[frame["source_separation_deg"].isin(set(surface["source_separation_deg"]))]
     per_net = frame.groupby(["network", "pair_id"]).agg(delta=("delta_vs_unprocessed", "mean"),
-                                                        leak=("leak_eq_db", "median"),
+                                                        leak=("total_sdr_db", "median"),
                                                         delay=("delivery_samples", "first")).reset_index()
     for net in networks:
         part = per_net.loc[per_net["network"] == net]
@@ -852,7 +857,7 @@ def fig_networks(scores: pd.DataFrame, surface: pd.DataFrame | None) -> plt.Figu
         axes[1].errorbar(part["leak"].median(), part["delta"].mean(), yerr=band, fmt="o", color=palette[net],
                          markersize=4, capsize=1.5, label=f"D = {int(part['delay'].iloc[0])}")
     axes[1].axhline(0.0, **ZERO_LINE)
-    axes[1].set_xlabel("Equivalent leakage SDR (dB)")
+    axes[1].set_xlabel("Equivalent SDR (dB)")
     axes[1].set_ylabel("ΔMBSTOI vs. UNPROC")
     axes[1].yaxis.set_major_locator(MaxNLocator(4))
     _panel_title(axes[1], 1, "Networks on the ORACLE$_\\mathrm{L}$ leakage curve")

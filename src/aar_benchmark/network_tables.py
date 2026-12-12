@@ -170,7 +170,10 @@ def write_network_tables(run_dir: Path) -> list[Path]:
         for c in ("delta_vs_unprocessed", "delta_vs_oracle0", "oracle0_vs_unprocessed", "oracle_d_vs_unprocessed",
                   "leak_eq_db", "si_sdr_db")], ignore_index=True)
     atomic_csv(per_sep, tables / "network_by_separation.csv")
-    leakage = main.groupby("network").agg(median_leak_eq_db=("leak_eq_db", "median"),
+    # total equivalent SDR: scaled target vs. coherent interferer copy + residual (artefacts)
+    main = main.assign(total_sdr_db=-10 * np.log10(10 ** (-main["leak_eq_db"] / 10) + 10 ** (-main["sar_db"] / 10)))
+    leakage = main.groupby("network").agg(median_total_sdr_db=("total_sdr_db", "median"),
+                                          median_leak_eq_db=("leak_eq_db", "median"),
                                           mean_retention_db=("retention_db", "mean"),
                                           median_sar_db=("sar_db", "median")).reset_index()
     atomic_csv(leakage, tables / "network_leakage.csv")
