@@ -178,7 +178,7 @@ haspi_requirements:
   level_variants: [raw, B]
   presentation_level_db_spl: 65
   source_separations_deg: [30, 60, 90, 120, 180]
-  control_delays_ms: [0, 20, 40]
+  control_delays_ms: [0, 20, 40, 80, 120, 160, 200]
   angular_velocities_deg_s: [30, 60, 120]
   separator_sdr_db: [.inf, 40, 30, 20, 10, 7.5, 5, 2.5, 0]
   bootstrap_samples: 5000
